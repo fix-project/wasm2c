@@ -437,7 +437,7 @@ impl<'a> Func<'a> {
             writeln!(output, "{ty} {}{{}};", local_names.get(i))?;
         }
 
-        let mut printer = ExpressionPrinter::new(module, output);
+        let mut printer = ExpressionPrinter::new(module, &local_names, output);
         let mut reader = body.get_operators_reader()?;
         while !reader.eof() {
             let (op, offset) = reader.read_with_offset()?;
