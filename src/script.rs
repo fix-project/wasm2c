@@ -42,6 +42,15 @@ pub fn wast2c<U: Write>(
            }}
          }}
 
+         // The expected trap message is a prefix.
+         void assert_trap_message(const w2cc::trap_error& e, std::string_view expected, int line_no) {{
+           if (std::string_view(e.what()).starts_with(expected)) {{
+             g_success_count++;
+           }} else {{
+             std::println(stderr, \"error, trap on {{}} was \\\"{{}}\\\" instead of \\\"{{}}\\\"\", line_no, e.what(), expected);
+           }}
+         }}
+
          extern \"C\" unsigned int run(void) {{
          g_success_count = 0;
          try {{\n"
@@ -100,20 +109,24 @@ pub fn wast2c<U: Write>(
 
                 writeln!(cc, "}}")?;
             }
-            WastDirective::AssertTrap { exec, span, .. } => {
+            WastDirective::AssertTrap {
+                exec,
+                span,
+                message,
+            } => {
                 let Some(call) = call_expr(&exec, last_module_instance_name.as_deref()) else {
                     continue;
                 };
                 let line_no = span.linecol_in(text).0;
 
-                // passes if the call traps
+                // Rust's debug-escaped ASCII is also a C++ string literal.
                 writedoc!(
                     cc,
                     "try {{
                        {call};
                        std::println(stderr, \"error, expected a trap on {line_no}\");
-                     }} catch (const w2cc::trap_error&) {{
-                       g_success_count++;
+                     }} catch (const w2cc::trap_error& e) {{
+                       assert_trap_message(e, {message:?}, {line_no});
                      }}\n"
                 )?;
             }
@@ -173,7 +186,7 @@ fn ret_value(ret: &WastRet<'_>) -> impl Display {
 }
 
 pub(crate) fn print_includes(out: &mut impl Write) -> Result<()> {
-    let script_includes = ["exception", "print"];
+    let script_includes = ["exception", "print", "string_view"];
     for inc in script_includes {
         writeln!(out, "#include <{}>", inc)?;
     }

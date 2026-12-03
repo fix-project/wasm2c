@@ -52,7 +52,10 @@ jobs:
           clang-tidy-22 -p target ./wast2c-jit/src/jit.cc
 
   build:
-    runs-on: ubuntu-26.04
+    strategy:
+      matrix:
+        os: [ubuntu-26.04, ubuntu-26.04-arm]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -74,6 +77,8 @@ jobs:
       - name: Test wasm2c
         run: RUSTFLAGS="-Dwarnings" cargo test --locked --all -- --no-capture
       - name: Run wast tests
+        env:
+          RAYON_NUM_THREADS: 2
         run: |
           RUSTFLAGS="-Dwarnings" cargo run --locked -p wast2c-jit tests/* | tee tests/expected.txt
           git diff --exit-code -- tests/expected.txt

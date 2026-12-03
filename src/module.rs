@@ -15,7 +15,7 @@ use wasmparser::{
 
 /* STRING CONSTANTS */
 static W2CC: &str = "w2cc_";
-static RUNTIME: &str = include_str!("runtime.hh");
+static RUNTIME: &str = include_str!("wasm-rt.hh");
 
 pub fn wasm2c<U: Write>(name: &str, wasm: &[u8], output: &mut OutputSpec<U>) -> Result<String> {
     print_header_includes(output.header())?;
@@ -49,8 +49,11 @@ pub(crate) fn print_header_includes(out: &mut impl Write) -> Result<()> {
     }
     writeln!(out)?;
 
-    // include runtime header for now. TODO: separate runtime header file
-    writeln!(out, "{RUNTIME}")?;
+    let runtime = RUNTIME.replace(
+        "#include \"wasm-rt-impl.hh\"",
+        include_str!("wasm-rt-impl.hh"),
+    );
+    writeln!(out, "{runtime}")?;
     Ok(())
 }
 
@@ -264,11 +267,16 @@ impl<'a> Module<'a> {
                     };
 
                     let f = self.funcs.get(raw_index as usize).expect("valid export");
+                    // wrap exports to make memory faults reach caller
                     f.print_signature(name, output)?;
-                    write!(output, " {{ return {}(", self.func_names.get(*index))?;
+                    write!(
+                        output,
+                        " {{ return w2cc::wasm_entry([&] {{ return {}(",
+                        self.func_names.get(*index)
+                    )?;
                     writeln!(
                         output,
-                        "{}); }}",
+                        "{}); }}); }}",
                         (0..f.ty().params().len())
                             .format_with(", ", |i, fmt| { fmt(&f.local_names.get(i as u32)) })
                     )?;

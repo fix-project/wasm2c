@@ -13,10 +13,13 @@
 #include "llvm/ADT/IntrusiveRefCntPtr.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/ExecutionEngine/JITSymbol.h"
+#include "llvm/ExecutionEngine/Orc/AbsoluteSymbols.h"
 #include "llvm/ExecutionEngine/Orc/Core.h"
 #include "llvm/ExecutionEngine/Orc/JITTargetMachineBuilder.h"
 #include "llvm/ExecutionEngine/Orc/LLJIT.h"
 #include "llvm/ExecutionEngine/Orc/Shared/ExecutorAddress.h"
+#include "llvm/ExecutionEngine/Orc/Shared/ExecutorSymbolDef.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/CodeGen.h"
@@ -41,7 +44,13 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <typeinfo>
 #include <utility>
+#include <wasm-rt.hh>
+
+#if W2CC_GUARD_PAGES
+#include <wasm-rt-impl.hh>
+#endif
 
 #ifndef CLANG_PATH
 #error "CLANG_PATH must be defined by build.rs"
@@ -106,6 +115,8 @@ NotNull<clang::CompilerInvocation> make_compiler_invocation( const char* input_p
     "-Wno-unused-parameter",
     "-Wno-unused-label",
     "-Wno-unused-private-field",
+    "-fasynchronous-unwind-tables",
+    "-DW2CC_EXTERNAL_GUARD_HANDLER",
     "-fsyntax-only", // FrontendAction decides what actually happens later
     "-x",
     language,
@@ -278,6 +289,22 @@ public:
   {
     auto context = std::make_unique<LLVMContext>();
     auto module = compile( header, *context, source, pch );
+#if W2CC_GUARD_PAGES
+    // Scripts come and go, but the process has one signal handler. Point them
+    // at the host's handler and thrower, which stay alive.
+    const std::type_info& trap_type = typeid( w2cc::trap_error );
+    llvm_catch( library_.define( orc::absoluteSymbols( {
+      { engine_->mangleAndIntern( "w2cc_install_guard_handler" ),
+        orc::ExecutorSymbolDef { orc::ExecutorAddr::fromPtr( &w2cc::detail::w2cc_install_guard_handler ),
+                                 JITSymbolFlags::Exported } },
+      { engine_->mangleAndIntern( "w2cc_throw_trap" ),
+        { orc::ExecutorAddr::fromPtr( &w2cc::w2cc_throw_trap ), JITSymbolFlags::Exported } },
+      // The script's catch needs the same trap_error type info as the host.
+      // This is the compiler's symbol name for that type info.
+      { engine_->mangleAndIntern( "_ZTIN4w2cc10trap_errorE" ),
+        { orc::ExecutorAddr::fromPtr( &trap_type ), JITSymbolFlags::Exported } },
+    } ) ) );
+#endif
     llvm_catch( engine_->addIRModule( orc::ThreadSafeModule( std::move( module ), std::move( context ) ) ) );
     llvm_catch( engine_->initialize( library_ ) );
   }
