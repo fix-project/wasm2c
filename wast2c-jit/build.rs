@@ -99,6 +99,8 @@ fn c_string_literal(bytes: &[u8]) -> String {
 
 fn main() {
     println!("cargo::rerun-if-changed={SOURCE}");
+    println!("cargo::rerun-if-changed=../src/wasm-rt.hh");
+    println!("cargo::rerun-if-changed=../src/wasm-rt-impl.hh");
 
     assert!(
         llvm_config("--version").starts_with("22."),
@@ -122,6 +124,8 @@ fn main() {
         .compiler(&clang)
         .flag("-isystem") // don't warn about system headers
         .flag(llvm_config("--includedir"))
+        .flag("-isystem") // The generated scripts check runtime warnings.
+        .flag(concat!(env!("CARGO_MANIFEST_DIR"), "/../src"))
         .define("CLANG_PATH", Some(clang_path.as_str()))
         .define(
             "CC_WARNINGS",

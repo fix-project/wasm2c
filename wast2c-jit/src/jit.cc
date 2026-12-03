@@ -13,10 +13,13 @@
 #include "llvm/ADT/IntrusiveRefCntPtr.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/ExecutionEngine/JITSymbol.h"
+#include "llvm/ExecutionEngine/Orc/AbsoluteSymbols.h"
 #include "llvm/ExecutionEngine/Orc/Core.h"
 #include "llvm/ExecutionEngine/Orc/JITTargetMachineBuilder.h"
 #include "llvm/ExecutionEngine/Orc/LLJIT.h"
 #include "llvm/ExecutionEngine/Orc/Shared/ExecutorAddress.h"
+#include "llvm/ExecutionEngine/Orc/Shared/ExecutorSymbolDef.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/CodeGen.h"
@@ -42,6 +45,9 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <wasm-rt.hh> // src/wasm-rt.hh, for the signal handler that scripts share
+
+#include <wasm-rt-impl.hh>
 
 #ifndef CLANG_PATH
 #error "CLANG_PATH must be defined by build.rs"
@@ -97,6 +103,7 @@ NotNull<clang::CompilerInvocation> make_compiler_invocation( const char* input_p
     target.c_str(),
     "-std=c++23",
     "-fPIC",
+    "-fasynchronous-unwind-tables", // traps come from memory accesses, not just calls
     "-fpch-instantiate-templates",
     "-resource-dir",
     resource_dir.c_str(),
@@ -106,6 +113,9 @@ NotNull<clang::CompilerInvocation> make_compiler_invocation( const char* input_p
     "-Wno-unused-parameter",
     "-Wno-unused-label",
     "-Wno-unused-private-field",
+    // A signal handler belongs to the whole process and must outlive every script, so scripts use
+    // the one in this process (see provide_guard_handler) instead of each installing their own.
+    "-DW2CC_EXTERNAL_GUARD_HANDLER",
     "-fsyntax-only", // FrontendAction decides what actually happens later
     "-x",
     language,
@@ -273,11 +283,27 @@ class Runnable
       "LLJITBuilder", llvm_do( orc::LLJITBuilder().setJITTargetMachineBuilder( std::move( machine ) ).create() ) };
   }
 
+  // Lets the script register its memories with this process's signal handler.
+  void provide_guard_handler()
+  {
+#if W2CC_GUARD_PAGES
+    const orc::ExecutorSymbolDef add { orc::ExecutorAddr::fromPtr( &w2cc::detail::w2cc_guard_add ),
+                                       JITSymbolFlags::Exported };
+    const orc::ExecutorSymbolDef remove { orc::ExecutorAddr::fromPtr( &w2cc::detail::w2cc_guard_remove ),
+                                          JITSymbolFlags::Exported };
+    llvm_catch( library_.define( orc::absoluteSymbols( {
+      { engine_->mangleAndIntern( "w2cc_guard_add" ), add },
+      { engine_->mangleAndIntern( "w2cc_guard_remove" ), remove },
+    } ) ) );
+#endif
+  }
+
 public:
   Runnable( StringRef header, StringRef source, const PreCompiledHeaders& pch ) : engine_( make_engine() )
   {
     auto context = std::make_unique<LLVMContext>();
     auto module = compile( header, *context, source, pch );
+    provide_guard_handler();
     llvm_catch( engine_->addIRModule( orc::ThreadSafeModule( std::move( module ), std::move( context ) ) ) );
     llvm_catch( engine_->initialize( library_ ) );
   }
