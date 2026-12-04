@@ -35,6 +35,7 @@
   (func (export "load_crossing_end") (result i32) (i32.load (i32.const 65533)))
   (func (export "load_huge_offset") (result i32) (i32.load offset=0xffffffff (i32.const 1)))
   (func (export "store_crossing_end") (i32.store (i32.const 65535) (i32.const 0)))
+  (func (export "drop_load_past_end") (drop (i32.load (i32.const 65536))))  ;; result unused, still traps
 
   ;; size and grow count 64 KiB pages
   (func (export "size") (result i32) (memory.size))
@@ -67,6 +68,7 @@
 (assert_trap (invoke "load_crossing_end") "out of bounds memory access")
 (assert_trap (invoke "load_huge_offset") "out of bounds memory access")
 (assert_trap (invoke "store_crossing_end") "out of bounds memory access")
+(assert_trap (invoke "drop_load_past_end") "out of bounds memory access")
 
 ;; growing returns the old size, adds zeroed pages, and stops at the maximum
 (assert_return (invoke "size") (i32.const 1))
