@@ -2,6 +2,8 @@
 
 // mostly follows wabt (desc pasted below)
 
+use std::fmt::{Display, Formatter, Result};
+
 // Name mangling transforms arbitrary Wasm names into "safe" C++ names
 // in a deterministic way. To avoid collisions, distinct Wasm names must be
 // transformed into distinct C++ names.
@@ -17,16 +19,23 @@
 // "Escaped" means the character is represented with the sequence "0xAB",
 // where A B are hex digits (0-9, A-F) representing the character's
 // numeric value.
+pub(crate) struct SafeCName(String);
 
-// tracks the format of a hex digit
-#[derive(PartialEq, Eq)]
-enum HexState {
-    None,
-    Zero,
-    ZeroX,
+impl Display for SafeCName {
+    fn fmt(&self, f: &mut Formatter<'_>) -> Result {
+        f.write_str(&self.0)
+    }
 }
 
-pub(crate) fn mangle(name: &str) -> String {
+pub(crate) fn mangle(name: &str) -> SafeCName {
+    // tracks the format of a hex digit
+    #[derive(PartialEq, Eq)]
+    enum HexState {
+        None,
+        Zero,
+        ZeroX,
+    }
+
     let bytes = name.as_bytes();
     let mut out = String::new();
     let mut state = HexState::None;
@@ -67,5 +76,5 @@ pub(crate) fn mangle(name: &str) -> String {
             last_was_underscore = ch == b'_';
         }
     }
-    out
+    SafeCName(out)
 }
