@@ -1,11 +1,11 @@
 use crate::{
     OutputSpec,
+    mangle::{SafeCCName, WasmName, mangle},
     operators::{ExpressionPrinter, const_literal},
 };
 use anyhow::{Result, bail};
-use convert_case::ccase;
 use itertools::Itertools;
-use std::{collections::HashMap, io::Write, mem::take};
+use std::{collections::HashMap, fmt::Display, io::Write, mem::take};
 use wasmparser::{
     ConstExpr, CustomSectionReader, Data, DataKind, Export, ExternalKind, FuncToValidate, FuncType,
     FuncValidatorAllocations, FunctionBody, Global, Import, Imports, KnownCustom, MemoryType, Name,
@@ -25,7 +25,7 @@ pub fn wasm2c<U: Write>(name: &str, wasm: &[u8], output: &mut OutputSpec<U>) -> 
         writeln!(cc, "#include \"{hh_include}\"")?;
     }
 
-    let class_name = format!("{W2CC}{}", ccase!(snake, name));
+    let class_name = format!("{W2CC}{}", mangle(name));
 
     let module = Module::new(wasm)?;
 
@@ -82,12 +82,12 @@ fn print_typedefs(out: &mut impl Write) -> Result<()> {
 // TODO: handle valid names in wat / wasm but invalid in c++ (need mangling, currently issue #22)
 
 // stolen from wasmprinter
-pub struct NamingMap {
-    names: HashMap<u32, String>,
+pub struct NamingMap<'n> {
+    names: HashMap<u32, WasmName<'n>>,
     prefix: &'static str,
 }
 
-impl NamingMap {
+impl<'n> NamingMap<'n> {
     fn new(prefix: &'static str) -> Self {
         Self {
             names: Default::default(),
@@ -95,26 +95,26 @@ impl NamingMap {
         }
     }
 
-    pub fn get(&self, key: u32) -> String {
-        self.names
-            .get(&key)
-            .cloned()
-            .unwrap_or_else(|| format!("{}{key}", self.prefix))
+    pub fn safe_cc_name(&self, key: u32) -> SafeCCName {
+        match self.names.get(&key) {
+            Some(name) => mangle(name),
+            None => mangle(&format!("{}{key}", self.prefix)),
+        }
     }
 
-    fn read(&mut self, map: NameMap<'_>) -> Result<()> {
+    fn read(&mut self, map: NameMap<'n>) -> Result<()> {
         for naming in map {
             let Naming { index, name } = naming?;
-            self.names.insert(index, name.to_owned());
+            self.names.insert(index, name);
         }
         Ok(())
     }
 }
 
 pub struct Module<'a> {
-    pub func_names: NamingMap,
-    pub global_names: NamingMap,
-    pub memory_names: NamingMap,
+    pub func_names: NamingMap<'a>,
+    pub global_names: NamingMap<'a>,
+    pub memory_names: NamingMap<'a>,
 
     funcs: Vec<Func<'a>>,
     globals: Vec<Global<'a>>,
@@ -129,7 +129,7 @@ pub struct Module<'a> {
 struct Func<'a> {
     func: FuncToValidate<ValidatorResources>,
     body: FunctionBody<'a>,
-    local_names: NamingMap,
+    local_names: NamingMap<'a>,
 }
 
 impl<'a> Module<'a> {
@@ -201,7 +201,7 @@ impl<'a> Module<'a> {
         Ok(())
     }
 
-    fn read_custom(&mut self, reader: CustomSectionReader<'_>) -> Result<()> {
+    fn read_custom(&mut self, reader: CustomSectionReader<'a>) -> Result<()> {
         let KnownCustom::Name(reader) = reader.as_known() else {
             return Ok(());
         };
@@ -244,7 +244,7 @@ impl<'a> Module<'a> {
 
         // private functions signatures
         for (index, f) in (self.num_func_imports..).zip(&self.funcs) {
-            f.print_signature(&self.func_names.get(index), output)?;
+            f.print_signature(self.func_names.safe_cc_name(index), output)?;
             writeln!(output, ";")?;
         }
 
@@ -257,6 +257,7 @@ impl<'a> Module<'a> {
 
         // exports
         for Export { name, kind, index } in &self.exports {
+            let name = &mangle(name);
             match kind {
                 ExternalKind::Func => {
                     let Some(raw_index) = index.checked_sub(self.num_func_imports) else {
@@ -265,12 +266,17 @@ impl<'a> Module<'a> {
 
                     let f = self.funcs.get(raw_index as usize).expect("valid export");
                     f.print_signature(name, output)?;
-                    write!(output, " {{ return {}(", self.func_names.get(*index))?;
+                    write!(
+                        output,
+                        " {{ return {}(",
+                        self.func_names.safe_cc_name(*index)
+                    )?;
                     writeln!(
                         output,
                         "{}); }}",
-                        (0..f.ty().params().len())
-                            .format_with(", ", |i, fmt| { fmt(&f.local_names.get(i as u32)) })
+                        (0..f.ty().params().len()).format_with(", ", |i, fmt| {
+                            fmt(&f.local_names.safe_cc_name(i as u32))
+                        })
                     )?;
                 }
                 ExternalKind::Global => {
@@ -279,12 +285,12 @@ impl<'a> Module<'a> {
                     };
                     // exported as getter
                     let ty = self.globals[raw_index as usize].ty.content_type;
-                    let global_name = self.global_names.get(*index);
+                    let global_name = self.global_names.safe_cc_name(*index);
                     writeln!(output, "{ty} {name}() const {{ return {global_name}; }}",)?;
                 }
                 ExternalKind::Memory => {
                     // exported as a reference to the memory
-                    let memory_name = self.memory_names.get(*index);
+                    let memory_name = self.memory_names.safe_cc_name(*index);
                     writeln!(output, "w2cc::memory& {name}() {{ return {memory_name}; }}")?;
                 }
 
@@ -307,8 +313,8 @@ impl<'a> Module<'a> {
 
         let mut allocs = FuncValidatorAllocations::default();
         for (index, f) in (self.num_func_imports..).zip(take(&mut self.funcs)) {
-            let name = self.func_names.get(index);
-            f.print_signature(&format!("{class_name}::{name}"), output)?;
+            let name = self.func_names.safe_cc_name(index);
+            f.print_signature(format!("{class_name}::{name}"), output)?;
             writeln!(output, " {{")?;
             allocs = f.print_body(&self, take(&mut allocs), output)?;
             writeln!(output, "}}")?;
@@ -317,7 +323,7 @@ impl<'a> Module<'a> {
     }
 
     fn print_global(&self, index: u32, global: &Global<'_>, output: &mut impl Write) -> Result<()> {
-        let name = self.global_names.get(index);
+        let name = self.global_names.safe_cc_name(index);
         let value = const_expr(&global.init_expr)?;
         let ty = global.ty.content_type;
         writeln!(output, "{ty} {name} = {value};")?;
@@ -328,7 +334,7 @@ impl<'a> Module<'a> {
         if memory.memory64 || memory.shared || memory.page_size_log2.is_some() {
             bail!("unimplemented: memory type {memory:?}");
         }
-        let name = self.memory_names.get(index);
+        let name = self.memory_names.safe_cc_name(index);
         let max_pages = memory.maximum.unwrap_or(65536); // default to 4 GiB limit
         writeln!(
             output,
@@ -349,7 +355,7 @@ impl<'a> Module<'a> {
             else {
                 bail!("unimplemented: passive data segments");
             };
-            let memory = self.memory_names.get(*memory_index);
+            let memory = self.memory_names.safe_cc_name(*memory_index);
             let offset = const_expr(offset_expr)?;
 
             // check empty segments as well
@@ -385,7 +391,7 @@ fn const_expr(expr: &ConstExpr<'_>) -> Result<String> {
 }
 
 impl<'a> Func<'a> {
-    fn print_signature(&self, name: &str, output: &mut impl Write) -> Result<()> {
+    fn print_signature(&self, name: impl Display, output: &mut impl Write) -> Result<()> {
         let ty = self.ty();
         match ty.results() {
             [] => write!(output, "void")?,
@@ -403,7 +409,10 @@ impl<'a> Func<'a> {
                 .iter()
                 .enumerate()
                 .format_with(", ", |(i, pty), fmt| {
-                    fmt(&format_args!("{pty} {}", self.local_names.get(i as u32)))
+                    fmt(&format_args!(
+                        "{pty} {}",
+                        self.local_names.safe_cc_name(i as u32)
+                    ))
                 })
         )?;
         write!(output, ")")?;
@@ -434,7 +443,7 @@ impl<'a> Func<'a> {
         // num_params to total locals = non-param locals
         for i in num_params..f.len_locals() {
             let ty = f.get_local_type(i).unwrap();
-            writeln!(output, "{ty} {}{{}};", local_names.get(i))?;
+            writeln!(output, "{ty} {}{{}};", local_names.safe_cc_name(i))?;
         }
 
         let mut printer = ExpressionPrinter::new(module, output);

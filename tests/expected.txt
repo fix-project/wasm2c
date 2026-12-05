@@ -2,6 +2,7 @@ const.wast: 2/2 tests passed.
 floating-gaps.wast: 160/160 tests passed.
 floating.wast: 2478/2478 tests passed.
 locals.wat: 1/1 tests passed.
+mangling.wast: 7/7 tests passed.
 params.wat: 1/1 tests passed.
 seven.wast: 2/2 tests passed.
 simple-globals.wast: 19/19 tests passed.
