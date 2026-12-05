@@ -19,15 +19,20 @@ use std::fmt::{Display, Formatter, Result};
 // "Escaped" means the character is represented with the sequence "0xAB",
 // where A B are hex digits (0-9, A-F) representing the character's
 // numeric value.
-pub(crate) struct SafeCName(String);
 
-impl Display for SafeCName {
+// name from wasm file (any UTF-8)
+pub(crate) type WasmName<'a> = &'a str;
+
+// name that is valid C++ name
+pub(crate) struct SafeCCName(String);
+
+impl Display for SafeCCName {
     fn fmt(&self, f: &mut Formatter<'_>) -> Result {
         f.write_str(&self.0)
     }
 }
 
-pub(crate) fn mangle(name: &str) -> SafeCName {
+pub(crate) fn mangle(name: WasmName) -> SafeCCName {
     // tracks the format of a hex digit
     #[derive(PartialEq, Eq)]
     enum HexState {
@@ -76,5 +81,5 @@ pub(crate) fn mangle(name: &str) -> SafeCName {
             last_was_underscore = ch == b'_';
         }
     }
-    SafeCName(out)
+    SafeCCName(out)
 }
