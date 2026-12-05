@@ -38,7 +38,9 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
             Drop => Ok(()),
             Block { .. } => self.enter_frame(op, params),
             End => self.visit_end(params, frame),
-            GlobalGet { global_index } => self.push(self.module.global_names.get(*global_index)),
+            GlobalGet { global_index } => {
+                self.push(self.module.global_names.safe_cc_name(*global_index))
+            }
             GlobalSet { global_index } => self.visit_global_set(*global_index, params),
 
             I32Load { memarg } => self.visit_load("i32", memarg, params),
@@ -71,11 +73,11 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
             }
             I64Store32 { memarg } => self.visit_store("uint32_t", memarg, params),
             MemorySize { mem } => {
-                let memory = self.module.memory_names.get(*mem);
+                let memory = self.module.memory_names.safe_cc_name(*mem);
                 self.push(format!("{memory}.pages()"))
             }
             MemoryGrow { mem } => {
-                let memory = self.module.memory_names.get(*mem);
+                let memory = self.module.memory_names.safe_cc_name(*mem);
                 self.push(format!("{memory}.grow({})", params[0]))
             }
 
@@ -84,14 +86,14 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
     }
 
     fn visit_load(&mut self, ty: &str, memarg: &MemArg, params: Params) -> Result<()> {
-        let memory = self.module.memory_names.get(memarg.memory);
+        let memory = self.module.memory_names.safe_cc_name(memarg.memory);
         let result = *self.pending.last().expect("load result type");
         let load = format!("{memory}.load<{ty}>({}, {})", params[0], memarg.offset);
         self.push(format!("static_cast<{result}>({load})"))
     }
 
     fn visit_store(&mut self, ty: &str, memarg: &MemArg, params: Params) -> Result<()> {
-        let memory = self.module.memory_names.get(memarg.memory);
+        let memory = self.module.memory_names.safe_cc_name(memarg.memory);
         let (address, value) = (params[0], params[1]);
         let offset = memarg.offset;
         writeln!(
@@ -123,7 +125,7 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
     }
 
     fn visit_global_set(&mut self, global_index: u32, params: Params) -> Result<()> {
-        let name = self.module.global_names.get(global_index);
+        let name = self.module.global_names.safe_cc_name(global_index);
         writeln!(self.out, "{name} = {};", params[0])?;
         Ok(())
     }
