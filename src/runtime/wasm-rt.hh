@@ -1,30 +1,25 @@
-// Can be replaced by compiling with -DW2CC_RUNTIME="custom_runtime.hh"
-#ifndef W2CC_RUNTIME_HH
-#define W2CC_RUNTIME_HH
-
-#ifdef W2CC_RUNTIME
-#include W2CC_RUNTIME
-#else
+#pragma once
 
 #include <cmath>
 #include <concepts>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <limits>
-#include <new>
 #include <span>
 #include <stdexcept>
 
 namespace w2cc {
+
 struct trap_error : std::runtime_error
 {
   using std::runtime_error::runtime_error;
+  // to prevent compiler -Wweak-vtables warnings, defining the destructor out of line creates
+  // a "key function" to anchor vtable and type_info in one object file
+  // https://itanium-cxx-abi.github.io/cxx-abi/abi.html#vague-vtable
+  ~trap_error() override;
 };
 
-// wasm_rt_trap. TODO: use longjmp instead of C++ exceptions
-[[noreturn]] inline void trap( const char* reason )
-{ throw trap_error( reason ); }
+[[noreturn]] void trap( const char* reason );
 
 template<std::integral I, std::floating_point F>
 I trunc( F value )
@@ -44,16 +39,24 @@ I trunc_sat( F value )
   const F lower = static_cast<F>( std::numeric_limits<I>::min() );
   const F upper = std::ldexp( F { 1 }, std::numeric_limits<I>::digits );
   const F truncated = std::trunc( value );
-  if ( std::isnan( truncated ) ) { return I { 0 }; }
-  if ( truncated < lower ) { return std::numeric_limits<I>::min(); }
-  if ( truncated >= upper ) { return std::numeric_limits<I>::max(); }
+  if ( std::isnan( truncated ) ) {
+    return I { 0 };
+  }
+  if ( truncated < lower ) {
+    return std::numeric_limits<I>::min();
+  }
+  if ( truncated >= upper ) {
+    return std::numeric_limits<I>::max();
+  }
   return static_cast<I>( truncated );
 }
 
 template<std::floating_point F>
 F quiet( F x )
 {
-  if ( std::isnan( x ) ) [[unlikely]] { return x + x; }
+  if ( std::isnan( x ) ) [[unlikely]] {
+    return x + x;
+  }
   return x;
 }
 
@@ -72,32 +75,25 @@ F trunc( F x )
 template<typename F>
 F min( F a, F b )
 {
-  if ( std::isnan( a ) || std::isnan( b ) ) [[unlikely]] { return a + b; }
+  if ( std::isnan( a ) || std::isnan( b ) ) [[unlikely]] {
+    return a + b;
+  }
   return ( a < b || ( a == b && std::signbit( a ) ) ) ? a : b;
 }
 
 template<typename F>
 F max( F a, F b )
 {
-  if ( std::isnan( a ) || std::isnan( b ) ) [[unlikely]] { return a + b; }
+  if ( std::isnan( a ) || std::isnan( b ) ) [[unlikely]] {
+    return a + b;
+  }
   return ( a > b || ( a == b && std::signbit( b ) ) ) ? a : b;
 }
 
-// Only bounds-checked. TODO: use guard pages
 class memory
 {
 public:
   static constexpr uint64_t page_size = 65536;
-
-  memory( uint64_t initial_pages, uint64_t max_pages ) : size_( initial_pages * page_size ), max_pages_( max_pages )
-  {
-    data_ = static_cast<uint8_t*>( std::calloc( size_, 1 ) );
-    if ( data_ == nullptr && size_ != 0 ) {
-      throw std::bad_alloc();
-    }
-  }
-
-  ~memory() { std::free( data_ ); }
 
   // Prevent copying
   memory( const memory& ) = delete;
@@ -105,27 +101,6 @@ public:
 
   // memory.size
   uint32_t pages() const { return static_cast<uint32_t>( size_ / page_size ); }
-
-  // memory.grow
-  uint32_t grow( uint32_t delta )
-  {
-    uint32_t old_pages = pages();
-    uint64_t new_pages = uint64_t { old_pages } + delta;
-    if ( new_pages > max_pages_ ) {
-      return static_cast<uint32_t>( -1 );
-    }
-    if ( delta ) {
-      uint64_t new_size = new_pages * page_size;
-      auto* new_data = static_cast<uint8_t*>( std::realloc( data_, new_size ) );
-      if ( new_data == nullptr ) {
-        return static_cast<uint32_t>( -1 );
-      }
-      std::memset( new_data + size_, 0, new_size - size_ );
-      data_ = new_data;
-      size_ = new_size;
-    }
-    return old_pages;
-  }
 
   // template over all load operations
   template<typename T>
@@ -142,13 +117,16 @@ public:
   { std::memcpy( data_ + checked( address, offset, sizeof( T ) ), &value, sizeof( T ) ); }
 
   // copies data segment into memory
-  void init( uint32_t offset, std::span<const uint8_t> data )
-  {
-    uint64_t start = checked( offset, 0, data.size() );
-    if ( !data.empty() ) {
-      std::memcpy( data_ + start, data.data(), data.size() );
-    }
-  }
+  void init( uint32_t offset, std::span<const uint8_t> data );
+
+protected:
+  memory( uint64_t initial_pages, uint64_t max_pages ) : size_( initial_pages * page_size ), max_pages_( max_pages )
+  {}
+  ~memory() = default;
+
+  uint8_t* data_ = nullptr;
+  uint64_t size_;
+  uint64_t max_pages_;
 
 private:
   uint64_t checked( uint32_t address, uint64_t offset, uint64_t size ) const
@@ -159,13 +137,16 @@ private:
     }
     return start;
   }
+};
 
-  uint8_t* data_;
-  uint64_t size_;
-  uint64_t max_pages_;
+class bounds_checked_memory : public memory
+{
+public:
+  bounds_checked_memory( uint64_t initial_pages, uint64_t max_pages );
+  ~bounds_checked_memory();
+
+  // memory.grow
+  uint32_t grow( uint32_t delta );
 };
 
 }
-
-#endif // W2CC_RUNTIME
-#endif // W2CC_RUNTIME_HH

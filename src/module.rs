@@ -1,5 +1,5 @@
 use crate::{
-    OutputSpec,
+    MemoryMode, OutputSpec,
     operators::{ExpressionPrinter, const_literal},
 };
 use anyhow::{Result, bail};
@@ -15,10 +15,14 @@ use wasmparser::{
 
 /* STRING CONSTANTS */
 static W2CC: &str = "w2cc_";
-static RUNTIME: &str = include_str!("runtime.hh");
 
-pub fn wasm2c<U: Write>(name: &str, wasm: &[u8], output: &mut OutputSpec<U>) -> Result<String> {
-    print_header_includes(output.header())?;
+pub fn wasm2c<U: Write>(
+    name: &str,
+    wasm: &[u8],
+    output: &mut OutputSpec<U>,
+    memory_mode: MemoryMode,
+) -> Result<String> {
+    print_header_includes(output.header(), memory_mode)?;
     print_typedefs(output.header())?;
 
     if let OutputSpec::Split { hh_include, cc, .. } = output {
@@ -27,7 +31,7 @@ pub fn wasm2c<U: Write>(name: &str, wasm: &[u8], output: &mut OutputSpec<U>) -> 
 
     let class_name = format!("{W2CC}{}", ccase!(snake, name));
 
-    let module = Module::new(wasm)?;
+    let module = Module::new(wasm, memory_mode)?;
 
     // PRINT class declarations (header)
     module.print_declaration(&class_name, output.header())?;
@@ -39,7 +43,7 @@ pub fn wasm2c<U: Write>(name: &str, wasm: &[u8], output: &mut OutputSpec<U>) -> 
     Ok(class_name)
 }
 
-pub(crate) fn print_header_includes(out: &mut impl Write) -> Result<()> {
+pub(crate) fn print_header_includes(out: &mut impl Write, memory_mode: MemoryMode) -> Result<()> {
     writeln!(out, "#pragma once")?;
     writeln!(out)?;
 
@@ -49,8 +53,7 @@ pub(crate) fn print_header_includes(out: &mut impl Write) -> Result<()> {
     }
     writeln!(out)?;
 
-    // include runtime header for now. TODO: separate runtime header file
-    writeln!(out, "{RUNTIME}")?;
+    writeln!(out, "#include \"{}\"", memory_mode.runtime_header())?;
     Ok(())
 }
 
@@ -124,6 +127,8 @@ pub struct Module<'a> {
 
     num_func_imports: u32,
     num_global_imports: u32,
+
+    memory_mode: MemoryMode,
 }
 
 struct Func<'a> {
@@ -134,7 +139,7 @@ struct Func<'a> {
 
 impl<'a> Module<'a> {
     // pass to collect function bodies, function names, and local / param names only
-    fn new(wasm: &'a [u8]) -> Result<Self> {
+    fn new(wasm: &'a [u8], memory_mode: MemoryMode) -> Result<Self> {
         let mut validator = Validator::new();
         let mut module = Module {
             func_names: NamingMap::new("func"),
@@ -147,6 +152,7 @@ impl<'a> Module<'a> {
             exports: Vec::new(),
             num_func_imports: 0,
             num_global_imports: 0,
+            memory_mode,
         };
 
         for payload in Parser::new(0).parse_all(wasm) {
@@ -265,13 +271,24 @@ impl<'a> Module<'a> {
 
                     let f = self.funcs.get(raw_index as usize).expect("valid export");
                     f.print_signature(name, output)?;
-                    write!(output, " {{ return {}(", self.func_names.get(*index))?;
-                    writeln!(
-                        output,
-                        "{}); }}",
-                        (0..f.ty().params().len())
-                            .format_with(", ", |i, fmt| { fmt(&f.local_names.get(i as u32)) })
-                    )?;
+                    let func_name = self.func_names.get(*index);
+                    let params = (0..f.ty().params().len()).map(|i| f.local_names.get(i as u32));
+                    if self.memory_mode == MemoryMode::Bounds {
+                        writeln!(
+                            output,
+                            " {{ return {func_name}({}); }}",
+                            params.format(", ")
+                        )?;
+                    } else {
+                        let args = ["this".to_owned(), format!("&{class_name}::{func_name}")]
+                            .into_iter()
+                            .chain(params);
+                        writeln!(
+                            output,
+                            " {{ return w2cc::wrap_export({}); }}",
+                            args.format(", ")
+                        )?;
+                    }
                 }
                 ExternalKind::Global => {
                     let Some(raw_index) = index.checked_sub(self.num_global_imports) else {
@@ -285,7 +302,11 @@ impl<'a> Module<'a> {
                 ExternalKind::Memory => {
                     // exported as a reference to the memory
                     let memory_name = self.memory_names.get(*index);
-                    writeln!(output, "w2cc::memory& {name}() {{ return {memory_name}; }}")?;
+                    let memory_type = self.memory_mode.memory_type();
+                    writeln!(
+                        output,
+                        "{memory_type}& {name}() {{ return {memory_name}; }}"
+                    )?;
                 }
 
                 _ => bail!("unimplemented export kind: {kind:?}"),
@@ -330,9 +351,10 @@ impl<'a> Module<'a> {
         }
         let name = self.memory_names.get(index);
         let max_pages = memory.maximum.unwrap_or(65536); // default to 4 GiB limit
+        let memory_type = self.memory_mode.memory_type();
         writeln!(
             output,
-            "w2cc::memory {name}{{{}, {max_pages}}};",
+            "{memory_type} {name}{{{}, {max_pages}}};",
             memory.initial
         )?;
         Ok(())
