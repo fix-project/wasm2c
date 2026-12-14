@@ -1,5 +1,5 @@
 use crate::module::{NAMESPACE, RUNTIME_NAMESPACE};
-use crate::{OutputSpec, indent::IndentWriter, mangle::mangle, wasm2c};
+use crate::{MemoryMode, OutputSpec, indent::IndentWriter, mangle::mangle, wasm2c};
 use anyhow::{Result, bail};
 use indoc::writedoc;
 use itertools::Itertools;
@@ -15,6 +15,7 @@ pub fn wast2c<U: Write>(
     text: &str,
     output: &mut OutputSpec<U>,
     allow_confusing_unicode: bool,
+    memory_mode: MemoryMode,
 ) -> Result<usize> {
     let OutputSpec::Split { hh_include, hh, cc } = output else {
         bail!("cannot convert wast script to header-only output");
@@ -99,7 +100,7 @@ pub fn wast2c<U: Write>(
             WastDirective::Module(mut module) => {
                 let name = format!("line{}", line_no);
                 let instance_name = format!("instance_{name}");
-                let class_name = wasm2c(&name, &module.encode()?, &mut module_output)?;
+                let class_name = wasm2c(&name, &module.encode()?, &mut module_output, memory_mode)?;
                 writeln!(cc, "{class_name} {instance_name}{{}};")?; // TODO: provide imports
                 writeln!(cc, "g_success_count++;")?;
                 last_module_instance_name = Some(instance_name);

@@ -51,15 +51,22 @@ jobs:
           cargo clippy --locked --all -- -D warnings
           clang-tidy-22 -p target ./wast2c-jit/src/jit.cc
 
-  build:
-    runs-on: ubuntu-26.04
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, ubuntu-26.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTFLAGS: -Dwarnings
     steps:
       - uses: actions/checkout@v6
         with:
           submodules: true
       - name: Install Rust
         run: rustup update stable
-      - name: Install LLVM 22
+      - name: Install LLVM 22 for linux
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -69,11 +76,29 @@ jobs:
             clang-22 \
             libclang-22-dev \
             libclang-cpp22-dev
-      - name: Build wasm2c
-        run: RUSTFLAGS="-Dwarnings" cargo build --locked --all
-      - name: Test wasm2c
-        run: RUSTFLAGS="-Dwarnings" cargo test --locked --all -- --no-capture
-      - name: Run wast tests
+      - name: Install LLVM 22 for macOS
+        if: runner.os == 'macOS'
         run: |
-          RUSTFLAGS="-Dwarnings" cargo run --locked -p wast2c-jit tests/* | tee tests/expected.txt
-          git diff --exit-code -- tests/expected.txt
+          brew install llvm@22
+          ln -s "$(brew --prefix llvm@22)/bin/llvm-config" "$(brew --prefix)/bin/llvm-config-22"
+      - name: Build wasm2c
+        run: cargo build --locked --all
+      - name: Test wasm2c
+        run: cargo test --locked --all -- --no-capture
+      - name: Run wast tests
+        shell: bash
+        run: |
+          status=0
+          for mode in bounds guard strict-guard; do
+            echo "::group::$mode"
+            target/debug/wast2c-jit --memory-mode $mode tests/* | diff -u tests/expected.txt - || status=1
+            echo "::endgroup::"
+          done
+          exit $status
+
+  build:
+    needs: test
+    if: always()
+    runs-on: ubuntu-26.04
+    steps:
+      - run: test "${{ needs.test.result }}" = success

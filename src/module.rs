@@ -1,5 +1,5 @@
 use crate::{
-    OutputSpec,
+    MemoryMode, OutputSpec,
     indent::IndentWriter,
     mangle::{SafeCCName, WasmName, mangle},
     operators::{ExpressionPrinter, const_literal},
@@ -18,12 +18,16 @@ use wasmparser::{
 /* STRING CONSTANTS */
 // namespace for generated module classes
 pub(crate) const NAMESPACE: &str = "w2c";
-// namespace for the runtime, nested inside NAMESPACE (i.e. w2c::runtime) (must match runtime.hh)
+// namespace for the runtime, nested inside NAMESPACE (i.e. w2c::runtime) (must match wasm-rt.hh)
 pub(crate) const RUNTIME_NAMESPACE: &str = "runtime";
-static RUNTIME: &str = include_str!("runtime.hh");
 
-pub fn wasm2c<U: Write>(name: &str, wasm: &[u8], output: &mut OutputSpec<U>) -> Result<String> {
-    print_header_includes(output.header())?;
+pub fn wasm2c<U: Write>(
+    name: &str,
+    wasm: &[u8],
+    output: &mut OutputSpec<U>,
+    memory_mode: MemoryMode,
+) -> Result<String> {
+    print_header_includes(output.header(), memory_mode)?;
     print_typedefs(output.header())?;
 
     if let OutputSpec::Split { hh_include, cc, .. } = output {
@@ -32,7 +36,7 @@ pub fn wasm2c<U: Write>(name: &str, wasm: &[u8], output: &mut OutputSpec<U>) -> 
 
     let class_name = mangle(name).to_string();
 
-    let module = Module::new(wasm)?;
+    let module = Module::new(wasm, memory_mode)?;
 
     // PRINT class declarations (header)
     module.print_declaration(&class_name, &mut IndentWriter::new(output.header()))?;
@@ -44,7 +48,7 @@ pub fn wasm2c<U: Write>(name: &str, wasm: &[u8], output: &mut OutputSpec<U>) -> 
     Ok(format!("{NAMESPACE}::{class_name}"))
 }
 
-pub(crate) fn print_header_includes(out: &mut impl Write) -> Result<()> {
+pub(crate) fn print_header_includes(out: &mut impl Write, memory_mode: MemoryMode) -> Result<()> {
     writeln!(out, "#pragma once")?;
     writeln!(out)?;
 
@@ -54,8 +58,7 @@ pub(crate) fn print_header_includes(out: &mut impl Write) -> Result<()> {
     }
     writeln!(out)?;
 
-    // include runtime header for now. TODO: separate runtime header file
-    writeln!(out, "{RUNTIME}")?;
+    writeln!(out, "#include \"{}\"", memory_mode.runtime_header())?;
     Ok(())
 }
 
@@ -165,6 +168,8 @@ pub struct Module<'a> {
 
     pub(crate) num_func_imports: u32,
     num_global_imports: u32,
+
+    memory_mode: MemoryMode,
 }
 
 struct Func<'a> {
@@ -174,7 +179,7 @@ struct Func<'a> {
 
 impl<'a> Module<'a> {
     // pass to collect function bodies, function names, and local / param names only
-    fn new(wasm: &'a [u8]) -> Result<Self> {
+    fn new(wasm: &'a [u8], memory_mode: MemoryMode) -> Result<Self> {
         let mut validator = Validator::new();
         let mut module = Module {
             func_names: NamingMap::new("func"),
@@ -192,6 +197,7 @@ impl<'a> Module<'a> {
             exports: Vec::new(),
             num_func_imports: 0,
             num_global_imports: 0,
+            memory_mode,
         };
 
         for payload in Parser::new(0).parse_all(wasm) {
@@ -314,18 +320,27 @@ impl<'a> Module<'a> {
 
                     let f = self.funcs.get(raw_index as usize).expect("valid export");
                     self.print_signature(f, name, output)?;
-                    write!(
-                        output,
-                        " {{ return {}(",
-                        self.func_names.safe_cc_name(*index)
-                    )?;
-                    writeln!(
-                        output,
-                        "{}); }}",
-                        (0..f.ty().params().len()).format_with(", ", |i, fmt| {
-                            fmt(&self.local_names.safe_cc_name(*index, i as u32))
-                        })
-                    )?;
+                    let func_name = self.func_names.safe_cc_name(*index);
+                    let params = (0..f.ty().params().len())
+                        .map(|i| self.local_names.safe_cc_name(*index, i as u32));
+
+                    if self.memory_mode == MemoryMode::Bounds {
+                        writeln!(
+                            output,
+                            " {{ return {func_name}({}); }}",
+                            params.format(", ")
+                        )?;
+                    } else {
+                        // guard page faults can throw C++ exceptions not visible to the compiler so call exports through wrap_export
+                        write!(
+                            output,
+                            " {{ return {RUNTIME_NAMESPACE}::wrap_export(this, &{class_name}::{func_name}"
+                        )?;
+                        for param in params {
+                            write!(output, ", {param}")?;
+                        }
+                        writeln!(output, "); }}")?;
+                    }
                 }
                 ExternalKind::Global => {
                     let Some(raw_index) = index.checked_sub(self.num_global_imports) else {
@@ -339,9 +354,10 @@ impl<'a> Module<'a> {
                 ExternalKind::Memory => {
                     // exported as a reference to the memory
                     let memory_name = self.memory_names.safe_cc_name(*index);
+                    let memory_type = self.memory_mode.memory_type();
                     writeln!(
                         output,
-                        "{RUNTIME_NAMESPACE}::memory& {name}() {{ return {memory_name}; }}"
+                        "{RUNTIME_NAMESPACE}::{memory_type}& {name}() {{ return {memory_name}; }}"
                     )?;
                 }
                 ExternalKind::Table => {
@@ -402,9 +418,10 @@ impl<'a> Module<'a> {
         }
         let name = self.memory_names.safe_cc_name(index);
         let max_pages = memory.maximum.unwrap_or(65536); // default to 4 GiB limit
+        let memory_type = self.memory_mode.memory_type();
         writeln!(
             output,
-            "{RUNTIME_NAMESPACE}::memory {name}{{{}, {max_pages}}};",
+            "{RUNTIME_NAMESPACE}::{memory_type} {name}{{{}, {max_pages}}};",
             memory.initial
         )?;
         Ok(())
