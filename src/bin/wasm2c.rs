@@ -3,7 +3,7 @@ use clap::{CommandFactory, FromArgMatches, Parser};
 use clio::Output;
 use std::{ffi::OsStr, path::PathBuf};
 use wasm_tools::InputArg;
-use wasm2c::{OutputSpec, wasm2c};
+use wasm2c::{MemoryMode, OutputSpec, wasm2c};
 
 #[derive(Parser)]
 struct Args {
@@ -15,6 +15,9 @@ struct Args {
 
     #[arg(short, long)]
     name: Option<String>,
+
+    #[arg(long, value_enum)]
+    memory_mode: MemoryMode,
 }
 
 fn main() -> Result<()> {
@@ -48,6 +51,11 @@ fn main() -> Result<()> {
         }
     });
 
-    wasm2c(name, &args.src.get_binary_wasm(None)?, &mut output)?;
+    wasm2c(
+        name,
+        &args.src.get_binary_wasm(None)?,
+        &mut output,
+        args.memory_mode,
+    )?;
     Ok(())
 }

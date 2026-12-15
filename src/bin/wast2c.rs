@@ -2,7 +2,7 @@ use anyhow::{Result, anyhow};
 use clap::Parser;
 use clio::{Input, Output};
 use std::{ffi::OsStr, io::Read};
-use wasm2c::{OutputSpec, wast2c};
+use wasm2c::{MemoryMode, OutputSpec, wast2c};
 
 #[derive(Parser)]
 struct Args {
@@ -18,6 +18,9 @@ struct Args {
     /// The default for this is `false`.
     #[clap(long)]
     allow_confusing_unicode: bool,
+
+    #[arg(long, value_enum)]
+    memory_mode: MemoryMode,
 }
 
 fn main() -> Result<()> {
@@ -38,6 +41,11 @@ fn main() -> Result<()> {
     let mut script = String::new();
     args.src.read_to_string(&mut script)?;
 
-    wast2c(&script, &mut output, args.allow_confusing_unicode)?;
+    wast2c(
+        &script,
+        &mut output,
+        args.allow_confusing_unicode,
+        args.memory_mode,
+    )?;
     Ok(())
 }
