@@ -1,4 +1,4 @@
-use crate::module::{Module, NamingMap};
+use crate::module::Module;
 use anyhow::{Result, bail};
 use itertools::Itertools;
 use smallvec::SmallVec;
@@ -30,7 +30,7 @@ struct BlockFrame {
 
 pub(crate) struct ExpressionPrinter<'w, W> {
     module: &'w Module<'w>,
-    locals: &'w NamingMap,
+    func_index: u32,
     stack: Vec<Operand>,
     pending: Vec<ValType>,
     frames: Vec<BlockFrame>,
@@ -47,8 +47,9 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
     fn do_operator(&mut self, op: &Operator, params: Params, frame: Frame) -> Result<()> {
         use Operator::*;
         match op {
-            // locals
-            LocalGet { local_index } => self.push(self.locals.get(*local_index)),
+            LocalGet { local_index } => {
+                self.push(self.module.local_names.get(self.func_index, *local_index))
+            }
 
             I32Const { .. } | I64Const { .. } | F32Const { .. } | F64Const { .. } => {
                 self.push(const_literal(op)?)
@@ -309,10 +310,10 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
         Ok(())
     }
 
-    pub fn new(module: &'w Module<'w>, locals: &'w NamingMap, out: &'w mut W) -> Self {
+    pub fn new(module: &'w Module<'w>, func_index: u32, out: &'w mut W) -> Self {
         Self {
             module,
-            locals,
+            func_index,
             stack: vec![],
             pending: vec![],
             frames: vec![BlockFrame {
