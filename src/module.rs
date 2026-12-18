@@ -8,10 +8,11 @@ use anyhow::{Result, bail};
 use itertools::Itertools;
 use std::{collections::HashMap, fmt::Display, io::Write, mem::take};
 use wasmparser::{
-    ConstExpr, CustomSectionReader, Data, DataKind, Export, ExternalKind, FuncToValidate, FuncType,
-    FuncValidatorAllocations, FunctionBody, Global, Import, Imports, IndirectNameMap, KnownCustom,
-    MemoryType, Name, NameMap, Naming, Parser, Payload, SectionLimited, TypeRef, ValType,
-    ValidPayload, Validator, ValidatorResources, WasmModuleResources,
+    ConstExpr, CustomSectionReader, Data, DataKind, Element, ElementItems, ElementKind, Export,
+    ExternalKind, FuncToValidate, FuncType, FuncValidatorAllocations, FunctionBody, Global, Import,
+    Imports, IndirectNameMap, KnownCustom, MemoryType, Name, NameMap, Naming, Parser, Payload,
+    RefType, SectionLimited, Table, TableInit, TypeRef, ValType, ValidPayload, Validator,
+    ValidatorResources, WasmModuleResources,
 };
 
 /* STRING CONSTANTS */
@@ -152,11 +153,14 @@ pub struct Module<'a> {
     pub global_names: NamingMap<'a>,
     pub memory_names: NamingMap<'a>,
     pub local_names: LocalNamingMap<'a>,
+    pub table_names: NamingMap<'a>,
 
     funcs: Vec<Func<'a>>,
     globals: Vec<Global<'a>>,
     memories: Vec<MemoryType>,
+    tables: Vec<Table<'a>>,
     data: Vec<Data<'a>>,
+    elements: Vec<Element<'a>>,
     exports: Vec<Export<'a>>,
 
     pub(crate) num_func_imports: u32,
@@ -177,11 +181,14 @@ impl<'a> Module<'a> {
             global_names: NamingMap::new("global"),
             memory_names: NamingMap::new("memory"),
             local_names: LocalNamingMap::new("local"),
+            table_names: NamingMap::new("table"),
 
             funcs: Vec::new(),
             globals: Vec::new(),
             memories: Vec::new(),
+            tables: Vec::new(),
             data: Vec::new(),
+            elements: Vec::new(),
             exports: Vec::new(),
             num_func_imports: 0,
             num_global_imports: 0,
@@ -205,8 +212,14 @@ impl<'a> Module<'a> {
                 Payload::MemorySection(reader) => {
                     module.memories = reader.into_iter().collect::<Result<_, _>>()?
                 }
+                Payload::TableSection(reader) => {
+                    module.tables = reader.into_iter().collect::<Result<_, _>>()?
+                }
                 Payload::DataSection(reader) => {
                     module.data = reader.into_iter().collect::<Result<_, _>>()?
+                }
+                Payload::ElementSection(reader) => {
+                    module.elements = reader.into_iter().collect::<Result<_, _>>()?
                 }
                 Payload::ExportSection(reader) => {
                     module.exports = reader.into_iter().collect::<Result<_, _>>()?
@@ -245,6 +258,7 @@ impl<'a> Module<'a> {
                 Name::Global(map) => self.global_names.read(map)?,
                 Name::Memory(map) => self.memory_names.read(map)?,
                 Name::Local(map) => self.local_names.read(map)?,
+                Name::Table(map) => self.table_names.read(map)?,
                 _ => {}
             }
         }
@@ -270,6 +284,10 @@ impl<'a> Module<'a> {
             self.print_memory(index, memory, output)?;
         }
 
+        for (index, table) in (0..).zip(&self.tables) {
+            self.print_table(index, table, output)?;
+        }
+
         // private functions signatures
         for (index, f) in (self.num_func_imports..).zip(&self.funcs) {
             self.print_signature(f, self.func_names.safe_cc_name(index), output)?;
@@ -280,8 +298,8 @@ impl<'a> Module<'a> {
         writeln!(output, "\npublic:")?;
         output.indent();
 
-        // constructor to copy data segments into memory
-        if !self.data.is_empty() {
+        // constructor to copy segments into memories/tables
+        if self.has_constructor() {
             writeln!(output, "{class_name}();")?;
         }
 
@@ -326,6 +344,13 @@ impl<'a> Module<'a> {
                         "{RUNTIME_NAMESPACE}::memory& {name}() {{ return {memory_name}; }}"
                     )?;
                 }
+                ExternalKind::Table => {
+                    let table_name = self.table_names.safe_cc_name(*index);
+                    writeln!(
+                        output,
+                        "{RUNTIME_NAMESPACE}::table& {name}() {{ return {table_name}; }}"
+                    )?;
+                }
 
                 _ => bail!("unimplemented export kind: {kind:?}"),
             }
@@ -344,7 +369,7 @@ impl<'a> Module<'a> {
     ) -> Result<()> {
         writeln!(output, "namespace {NAMESPACE} {{")?;
 
-        if !self.data.is_empty() {
+        if self.has_constructor() {
             self.print_constructor(class_name, output)?;
         }
 
@@ -387,11 +412,7 @@ impl<'a> Module<'a> {
 
     fn print_signature(&self, f: &Func, name: impl Display, output: &mut impl Write) -> Result<()> {
         let ty = f.ty();
-        match ty.results() {
-            [] => write!(output, "void")?,
-            [vty] => write!(output, "{}", vty)?,
-            vtys => write!(output, "std::tuple<{}>", vtys.iter().format(", "))?,
-        }
+        f.print_result_type(output)?;
         // function name
         write!(output, " {name}(")?;
 
@@ -451,7 +472,81 @@ impl<'a> Module<'a> {
         Ok(f.into_allocations())
     }
 
-    // copies data segments into memory in order.
+    fn print_table(&self, index: u32, table: &Table<'_>, output: &mut impl Write) -> Result<()> {
+        let ty = &table.ty;
+        if ty.element_type != RefType::FUNCREF || ty.table64 || ty.shared {
+            bail!("unimplemented: table type {ty:?}");
+        }
+        if let TableInit::Expr(_) = table.init {
+            bail!("unimplemented: initialize table expression");
+        }
+        let name = self.table_names.safe_cc_name(index);
+        writeln!(
+            output,
+            "{RUNTIME_NAMESPACE}::table {name}{{{}}};",
+            ty.initial
+        )?;
+        Ok(())
+    }
+
+    fn has_constructor(&self) -> bool {
+        !self.data.is_empty() || !self.elements.is_empty()
+    }
+
+    fn print_elements(
+        &self,
+        class_name: &str,
+        output: &mut IndentWriter<impl Write>,
+    ) -> Result<()> {
+        for (i, segment) in self.elements.iter().enumerate() {
+            let ElementKind::Active {
+                table_index,
+                offset_expr,
+            } = &segment.kind
+            else {
+                bail!("unimplemented: other element segments");
+            };
+            let ElementItems::Functions(indices) = &segment.items else {
+                bail!("unimplemented: element segment expressions");
+            };
+            let table = self.table_names.safe_cc_name(table_index.unwrap_or(0));
+            let offset = const_expr(offset_expr)?;
+
+            // check valid offset for empty segment
+            if indices.count() == 0 {
+                writeln!(output, "{table}.init({offset}, this, {{}});")?;
+                continue;
+            }
+
+            writeln!(
+                output,
+                "static const {RUNTIME_NAMESPACE}::function elem{i}[] = {{"
+            )?;
+            output.indent();
+            for index in indices.clone() {
+                let index = index?;
+                let Some(local_index) = index.checked_sub(self.num_func_imports) else {
+                    bail!("unimplemented: reference to imported function");
+                };
+                let func = &self.funcs[local_index as usize];
+                let name = self.func_names.safe_cc_name(index);
+                let params = func.ty().params().iter().format(", ");
+                write!(output, "{{&{RUNTIME_NAMESPACE}::signature<")?;
+                func.print_result_type(output)?;
+                // store thunk pointers as void (*)() and cast back in call_indirect
+                writeln!(
+                    output,
+                    "({params})>, reinterpret_cast<void(*)()>(&{RUNTIME_NAMESPACE}::thunk<&{class_name}::{name}>::call)}},"
+                )?;
+            }
+            output.dedent();
+            writeln!(output, "}};")?;
+            writeln!(output, "{table}.init({offset}, this, elem{i});")?;
+        }
+        Ok(())
+    }
+
+    // copies segments into memories/tables in order
     fn print_constructor(
         &self,
         class_name: &str,
@@ -459,6 +554,7 @@ impl<'a> Module<'a> {
     ) -> Result<()> {
         writeln!(output, "{class_name}::{class_name}() {{")?;
         output.indent();
+        self.print_elements(class_name, output)?;
         for (i, segment) in self.data.iter().enumerate() {
             let DataKind::Active {
                 memory_index,
@@ -506,6 +602,15 @@ fn const_expr(expr: &ConstExpr<'_>) -> Result<String> {
 }
 
 impl<'a> Func<'a> {
+    fn print_result_type(&self, output: &mut impl Write) -> Result<()> {
+        match self.ty().results() {
+            [] => write!(output, "void")?,
+            [vty] => write!(output, "{}", vty)?,
+            vtys => write!(output, "std::tuple<{}>", vtys.iter().format(", "))?,
+        }
+        Ok(())
+    }
+
     fn ty(&self) -> &FuncType {
         self.func
             .resources
