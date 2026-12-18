@@ -50,18 +50,23 @@ pub fn wast2c<U: Write>(
          uint32_t abs_bits(float x) {{ return std::bit_cast<uint32_t>(x) & 0x7fffffff; }}
          uint64_t abs_bits(double x) {{ return std::bit_cast<uint64_t>(x) & 0x7fffffffffffffff; }}
 
+         // canonical NaN bits (sign = 0)
+         // 0 11...1 100...0
+         uint32_t canonical_bits(float) {{ return 0x7fc00000; }}
+         uint64_t canonical_bits(double) {{ return 0x7ff8000000000000; }}
+
          // canonical NaN
          // ? 11111111 10000000000000000000000
          template<std::floating_point F>
          bool operator==(canonical_nan<F>, F x) {{
-           return abs_bits(x) == abs_bits(std::numeric_limits<F>::quiet_NaN());
+           return abs_bits(x) == canonical_bits(x);
          }}
 
          // arithmetic NaN
          // ? 11111111 1??????????????????????
          template<std::floating_point F>
          bool operator==(arithmetic_nan<F>, F x) {{
-           auto q = abs_bits(std::numeric_limits<F>::quiet_NaN());
+           auto q = canonical_bits(x);
            return (abs_bits(x) & q) == q;
          }}
 
