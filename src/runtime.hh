@@ -15,6 +15,8 @@
 #include <new>
 #include <span>
 #include <stdexcept>
+#include <type_traits>
+#include <vector>
 
 namespace w2cc {
 struct trap_error : std::runtime_error
@@ -163,6 +165,75 @@ private:
   uint8_t* data_;
   uint64_t size_;
   uint64_t max_pages_;
+};
+
+template<typename T>
+concept FunctionType = std::is_function_v<T>;
+
+// function types have unique addresses allowing pointer equality checks for type comparison
+template<FunctionType F>
+inline constexpr char signature {};
+
+struct function
+{
+  const void* type; // signature address
+  void ( *code )(); // function pointer of thunk wrapping function
+};
+
+struct funcref
+{
+  function func;
+  void* instance; // type-erased module instace
+};
+
+template<auto>
+struct thunk;
+
+// have to wrap methods in thunk to erase instance type and get plain function pointer
+template<typename M, typename R, typename... Params, R ( M::*method )( Params... )>
+struct thunk<method>
+{
+  // cast instance back to original module type to call the method
+  static R call( void* instance, Params... params )
+  { return ( static_cast<M*>( instance )->*method )( params... ); }
+};
+
+class table
+{
+public:
+  explicit table( uint32_t size ) : elements_( size ) {}
+
+  table( const table& ) = delete;
+  table& operator=( const table& ) = delete;
+
+  void init( uint32_t offset, void* instance, std::span<const function> functions )
+  {
+    if ( offset > elements_.size() || functions.size() > elements_.size() - offset ) [[unlikely]] {
+      trap( "elements segment does not fit" );
+    }
+    for ( const auto& func : functions ) {
+      elements_[offset++] = { func, instance };
+    }
+  }
+
+  template<typename R, typename... Params>
+  R call_indirect( uint32_t index, Params... params ) const
+  {
+    if ( index >= elements_.size() ) [[unlikely]] {
+      trap( "undefined element" );
+    }
+    const funcref& callee = elements_[index];
+    // also checks for uninitialized entires with null type
+    if ( callee.func.type != &signature<R( Params... )> ) [[unlikely]] {
+      trap( callee.func.type ? "indirect call type mismatch" : "uninitialized element" );
+    }
+    // cast thunk back to original method type after checking signature
+    using call_type = R ( * )( void*, Params... );
+    return reinterpret_cast<call_type>( callee.func.code )( callee.instance, params... );
+  }
+
+private:
+  std::vector<funcref> elements_;
 };
 
 }

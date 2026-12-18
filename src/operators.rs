@@ -178,6 +178,7 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
                 let memory = self.module.memory_names.get(*mem);
                 self.push(format!("{memory}.grow({})", params[0]))
             }
+            CallIndirect { table_index, .. } => self.visit_call_indirect(*table_index, params),
 
             op => bail!("operator {} unimplemented", op_name(op)),
         }
@@ -199,6 +200,21 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
             "{memory}.store({address}, {offset}, static_cast<{ty}>({value}));"
         )?;
         Ok(())
+    }
+
+    fn visit_call_indirect(&mut self, table_index: u32, mut params: Params) -> Result<()> {
+        let table = self.module.table_name(table_index);
+        // move the table slot index from last argument to first
+        params.rotate_right(1);
+        let args = params.iter().format(", ");
+        match self.pending.as_slice() {
+            [] => {
+                writeln!(self.out, "{table}.call_indirect<void>({args});")?;
+                Ok(())
+            }
+            &[result] => self.push(format_args!("{table}.call_indirect<{result}>({args})")),
+            _ => bail!("unimplemented multi-value"),
+        }
     }
 
     fn visit_block(&mut self, blockty: BlockType, params: Params) -> Result<()> {
