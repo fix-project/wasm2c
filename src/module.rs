@@ -111,26 +111,33 @@ impl NamingMap {
     }
 }
 
-#[derive(Default)]
+// special namimg map for locals keyed by (fn index, local index)
 pub struct LocalNamingMap {
-    names: HashMap<(u32, u32), String>,
+    names: HashMap<u32, NamingMap>,
+    prefix: &'static str,
 }
 
 impl LocalNamingMap {
+    fn new(prefix: &'static str) -> Self {
+        Self {
+            names: Default::default(),
+            prefix,
+        }
+    }
+
     pub fn get(&self, func: u32, local: u32) -> String {
-        self.names
-            .get(&(func, local))
-            .cloned()
-            .unwrap_or_else(|| format!("local{local}"))
+        match self.names.get(&func) {
+            Some(func_names) => func_names.get(local),
+            None => format!("{}{local}", self.prefix),
+        }
     }
 
     fn read(&mut self, map: IndirectNameMap<'_>) -> Result<()> {
         for func in map {
             let func = func?;
-            for naming in func.names {
-                let Naming { index, name } = naming?;
-                self.names.insert((func.index, index), name.to_owned());
-            }
+            let mut func_names = NamingMap::new(self.prefix);
+            func_names.read(func.names)?;
+            self.names.insert(func.index, func_names);
         }
         Ok(())
     }
@@ -140,7 +147,7 @@ pub struct Module<'a> {
     pub func_names: NamingMap,
     pub global_names: NamingMap,
     pub memory_names: NamingMap,
-    pub local_names: LocalNamingMap, // (fn index, local index) -> name
+    pub local_names: LocalNamingMap,
 
     funcs: Vec<Func<'a>>,
     globals: Vec<Global<'a>>,
@@ -165,7 +172,7 @@ impl<'a> Module<'a> {
             func_names: NamingMap::new("func"),
             global_names: NamingMap::new("global"),
             memory_names: NamingMap::new("memory"),
-            local_names: LocalNamingMap::default(),
+            local_names: LocalNamingMap::new("local"),
 
             funcs: Vec::new(),
             globals: Vec::new(),
