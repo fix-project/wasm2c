@@ -8,9 +8,9 @@ use itertools::Itertools;
 use std::{collections::HashMap, io::Write, mem::take};
 use wasmparser::{
     ConstExpr, CustomSectionReader, Data, DataKind, Export, ExternalKind, FuncToValidate, FuncType,
-    FuncValidatorAllocations, FunctionBody, Global, Import, Imports, KnownCustom, MemoryType, Name,
-    NameMap, Naming, Parser, Payload, SectionLimited, TypeRef, ValType, ValidPayload, Validator,
-    ValidatorResources, WasmModuleResources,
+    FuncValidatorAllocations, FunctionBody, Global, Import, Imports, IndirectNameMap, KnownCustom,
+    MemoryType, Name, NameMap, Naming, Parser, Payload, SectionLimited, TypeRef, ValType,
+    ValidPayload, Validator, ValidatorResources, WasmModuleResources,
 };
 
 /* STRING CONSTANTS */
@@ -111,10 +111,43 @@ impl NamingMap {
     }
 }
 
+// special namimg map for locals keyed by (fn index, local index)
+pub struct LocalNamingMap {
+    names: HashMap<u32, NamingMap>,
+    prefix: &'static str,
+}
+
+impl LocalNamingMap {
+    fn new(prefix: &'static str) -> Self {
+        Self {
+            names: Default::default(),
+            prefix,
+        }
+    }
+
+    pub fn get(&self, func: u32, local: u32) -> String {
+        match self.names.get(&func) {
+            Some(func_names) => func_names.get(local),
+            None => format!("{}{local}", self.prefix),
+        }
+    }
+
+    fn read(&mut self, map: IndirectNameMap<'_>) -> Result<()> {
+        for func in map {
+            let func = func?;
+            let mut func_names = NamingMap::new(self.prefix);
+            func_names.read(func.names)?;
+            self.names.insert(func.index, func_names);
+        }
+        Ok(())
+    }
+}
+
 pub struct Module<'a> {
     pub func_names: NamingMap,
     pub global_names: NamingMap,
     pub memory_names: NamingMap,
+    pub local_names: LocalNamingMap,
 
     funcs: Vec<Func<'a>>,
     globals: Vec<Global<'a>>,
@@ -129,7 +162,6 @@ pub struct Module<'a> {
 struct Func<'a> {
     func: FuncToValidate<ValidatorResources>,
     body: FunctionBody<'a>,
-    local_names: NamingMap,
 }
 
 impl<'a> Module<'a> {
@@ -140,6 +172,8 @@ impl<'a> Module<'a> {
             func_names: NamingMap::new("func"),
             global_names: NamingMap::new("global"),
             memory_names: NamingMap::new("memory"),
+            local_names: LocalNamingMap::new("local"),
+
             funcs: Vec::new(),
             globals: Vec::new(),
             memories: Vec::new(),
@@ -153,11 +187,7 @@ impl<'a> Module<'a> {
             let payload = payload?;
             match validator.payload(&payload)? {
                 ValidPayload::Func(func, body) => {
-                    module.funcs.push(Func {
-                        func,
-                        body,
-                        local_names: NamingMap::new("local"),
-                    });
+                    module.funcs.push(Func { func, body });
                     continue;
                 }
                 ValidPayload::Ok => {}
@@ -210,19 +240,7 @@ impl<'a> Module<'a> {
                 Name::Function(map) => self.func_names.read(map)?,
                 Name::Global(map) => self.global_names.read(map)?,
                 Name::Memory(map) => self.memory_names.read(map)?,
-                Name::Local(map) => {
-                    for func in map {
-                        let func = func?;
-                        let Some(i) = func.index.checked_sub(self.num_func_imports) else {
-                            bail!("local names for imported function");
-                        };
-                        self.funcs
-                            .get_mut(i as usize)
-                            .expect("func index in range")
-                            .local_names
-                            .read(func.names)?;
-                    }
-                }
+                Name::Local(map) => self.local_names.read(map)?,
                 _ => {}
             }
         }
@@ -244,7 +262,7 @@ impl<'a> Module<'a> {
 
         // private functions signatures
         for (index, f) in (self.num_func_imports..).zip(&self.funcs) {
-            f.print_signature(&self.func_names.get(index), output)?;
+            self.print_signature(f, &self.func_names.get(index), output)?;
             writeln!(output, ";")?;
         }
 
@@ -264,13 +282,14 @@ impl<'a> Module<'a> {
                     };
 
                     let f = self.funcs.get(raw_index as usize).expect("valid export");
-                    f.print_signature(name, output)?;
+                    self.print_signature(f, name, output)?;
                     write!(output, " {{ return {}(", self.func_names.get(*index))?;
                     writeln!(
                         output,
                         "{}); }}",
-                        (0..f.ty().params().len())
-                            .format_with(", ", |i, fmt| { fmt(&f.local_names.get(i as u32)) })
+                        (0..f.ty().params().len()).format_with(", ", |i, fmt| {
+                            fmt(&self.local_names.get(*index, i as u32))
+                        })
                     )?;
                 }
                 ExternalKind::Global => {
@@ -308,9 +327,9 @@ impl<'a> Module<'a> {
         let mut allocs = FuncValidatorAllocations::default();
         for (index, f) in (self.num_func_imports..).zip(take(&mut self.funcs)) {
             let name = self.func_names.get(index);
-            f.print_signature(&format!("{class_name}::{name}"), output)?;
+            self.print_signature(&f, &format!("{class_name}::{name}"), output)?;
             writeln!(output, " {{")?;
-            allocs = f.print_body(&self, take(&mut allocs), output)?;
+            allocs = self.print_body(f, take(&mut allocs), output)?;
             writeln!(output, "}}")?;
         }
         Ok(())
@@ -336,6 +355,68 @@ impl<'a> Module<'a> {
             memory.initial
         )?;
         Ok(())
+    }
+
+    fn print_signature(&self, f: &Func, name: &str, output: &mut impl Write) -> Result<()> {
+        let ty = f.ty();
+        match ty.results() {
+            [] => write!(output, "void")?,
+            [vty] => write!(output, "{}", vty)?,
+            vtys => write!(output, "std::tuple<{}>", vtys.iter().format(", "))?,
+        }
+        // function name
+        write!(output, " {name}(")?;
+
+        // params
+        write!(
+            output,
+            "{}",
+            ty.params()
+                .iter()
+                .enumerate()
+                .format_with(", ", |(i, pty), fmt| {
+                    fmt(&format_args!(
+                        "{pty} {}",
+                        self.local_names.get(f.func.index, i as u32)
+                    ))
+                })
+        )?;
+        write!(output, ")")?;
+        Ok(())
+    }
+
+    fn print_body(
+        &self,
+        f: Func,
+        allocs: FuncValidatorAllocations,
+        output: &mut impl Write,
+    ) -> Result<FuncValidatorAllocations> {
+        let Func { func, body } = f;
+        let mut reader = body.get_binary_reader();
+        let mut f = func.into_validator(allocs);
+
+        let num_params = f.len_locals();
+        f.read_locals(&mut reader)?;
+
+        // {} initializations to 0 (i32, i64) and 0.0 (f32, f64) (wasm defaults)
+        // TODO: maybe relying on c++ defaults is a bit hacky, and a separate map
+        // should hardcode wasm defaults
+
+        // num_params to total locals = non-param locals
+        for i in num_params..f.len_locals() {
+            let ty = f.get_local_type(i).unwrap();
+            writeln!(output, "{ty} {}{{}};", self.local_names.get(f.index(), i))?;
+        }
+
+        let mut printer = ExpressionPrinter::new(self, f.index(), output);
+        let mut reader = body.get_operators_reader()?;
+        while !reader.eof() {
+            let (op, offset) = reader.read_with_offset()?;
+            printer.op(&mut f, &op, offset)?;
+        }
+        reader.finish()?;
+        printer.finish()?;
+        Ok(f.into_allocations())
     }
 
     // copies data segments into memory in order.
@@ -385,69 +466,6 @@ fn const_expr(expr: &ConstExpr<'_>) -> Result<String> {
 }
 
 impl<'a> Func<'a> {
-    fn print_signature(&self, name: &str, output: &mut impl Write) -> Result<()> {
-        let ty = self.ty();
-        match ty.results() {
-            [] => write!(output, "void")?,
-            [vty] => write!(output, "{}", vty)?,
-            vtys => write!(output, "std::tuple<{}>", vtys.iter().format(", "))?,
-        }
-        // function name
-        write!(output, " {name}(")?;
-
-        // params
-        write!(
-            output,
-            "{}",
-            ty.params()
-                .iter()
-                .enumerate()
-                .format_with(", ", |(i, pty), fmt| {
-                    fmt(&format_args!("{pty} {}", self.local_names.get(i as u32)))
-                })
-        )?;
-        write!(output, ")")?;
-        Ok(())
-    }
-
-    fn print_body(
-        self,
-        module: &Module,
-        allocs: FuncValidatorAllocations,
-        output: &mut impl Write,
-    ) -> Result<FuncValidatorAllocations> {
-        let Func {
-            func,
-            body,
-            local_names,
-        } = self;
-        let mut reader = body.get_binary_reader();
-        let mut f = func.into_validator(allocs);
-
-        let num_params = f.len_locals();
-        f.read_locals(&mut reader)?;
-
-        // {} initializations to 0 (i32, i64) and 0.0 (f32, f64) (wasm defaults)
-        // TODO: maybe relying on c++ defaults is a bit hacky, and a separate map
-        // should hardcode wasm defaults
-
-        // num_params to total locals = non-param locals
-        for i in num_params..f.len_locals() {
-            let ty = f.get_local_type(i).unwrap();
-            writeln!(output, "{ty} {}{{}};", local_names.get(i))?;
-        }
-
-        let mut printer = ExpressionPrinter::new(module, output);
-        let mut reader = body.get_operators_reader()?;
-        while !reader.eof() {
-            let (op, offset) = reader.read_with_offset()?;
-            printer.op(&mut f, &op, offset)?;
-        }
-        reader.finish()?;
-        printer.finish()?;
-        Ok(f.into_allocations())
-    }
-
     fn ty(&self) -> &FuncType {
         self.func
             .resources
