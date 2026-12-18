@@ -42,6 +42,34 @@ pub fn wast2c<U: Write>(
            }}
          }}
 
+         // custom C++ types for canonical and arithmetic NaNs
+         template<std::floating_point F> struct canonical_nan {{}};
+         template<std::floating_point F> struct arithmetic_nan {{}};
+
+         // bits with the sign cleared
+         uint32_t abs_bits(float x) {{ return std::bit_cast<uint32_t>(x) & 0x7fffffff; }}
+         uint64_t abs_bits(double x) {{ return std::bit_cast<uint64_t>(x) & 0x7fffffffffffffff; }}
+
+         // canonical NaN bits (sign = 0)
+         // 0 11...1 100...0
+         uint32_t canonical_bits(float) {{ return 0x7fc00000; }}
+         uint64_t canonical_bits(double) {{ return 0x7ff8000000000000; }}
+
+         // canonical NaN
+         // ? 11111111 10000000000000000000000
+         template<std::floating_point F>
+         bool operator==(canonical_nan<F>, F x) {{
+           return abs_bits(x) == canonical_bits(x);
+         }}
+
+         // arithmetic NaN
+         // ? 11111111 1??????????????????????
+         template<std::floating_point F>
+         bool operator==(arithmetic_nan<F>, F x) {{
+           auto q = canonical_bits(x);
+           return (abs_bits(x) & q) == q;
+         }}
+
          void assert_eq(auto x, auto y, int line_no) {{ assert_true(x == y, line_no); }}
 
          void assert_eq(float x, float y, int line_no) {{
@@ -100,10 +128,17 @@ pub fn wast2c<U: Write>(
                          g_success_count++;\n"
                     )?;
                 } else {
+                    // type asserted by assert_return
+                    // e.g. (assert_return (invoke "f32_zero_div") (f32.const nan:canonical))
+                    // ty = f32
+                    let ty = match results.as_slice() {
+                        [val] => ret_type(val).to_string(),
+                        vals => format!("std::tuple<{}>", vals.iter().map(ret_type).format(", ")),
+                    };
                     writedoc!(
                         cc,
                         "auto actual = {call};
-                         static_assert(std::is_same_v<decltype(expected), decltype(actual)>);
+                         static_assert(std::is_same_v<decltype(actual), {ty}>);
                          assert_eq(expected, actual, {line_no});\n"
                     )?;
                 }
@@ -190,8 +225,31 @@ fn ret_value(ret: &WastRet<'_>) -> impl Display {
         WastRet::Core(WastRetCore::F64(NanPattern::Value(v))) => {
             write!(f, "std::bit_cast<f64>(i64{{{:#018x}u}})", v.bits)
         }
+        WastRet::Core(WastRetCore::F32(NanPattern::CanonicalNan)) => {
+            write!(f, "canonical_nan<f32>{{}}")
+        }
+        WastRet::Core(WastRetCore::F32(NanPattern::ArithmeticNan)) => {
+            write!(f, "arithmetic_nan<f32>{{}}")
+        }
+        WastRet::Core(WastRetCore::F64(NanPattern::CanonicalNan)) => {
+            write!(f, "canonical_nan<f64>{{}}")
+        }
+        WastRet::Core(WastRetCore::F64(NanPattern::ArithmeticNan)) => {
+            write!(f, "arithmetic_nan<f64>{{}}")
+        }
         _ => unimplemented!("wast ret"),
     })
+}
+
+// type to string
+fn ret_type(ret: &WastRet<'_>) -> &'static str {
+    match ret {
+        WastRet::Core(WastRetCore::I32(_)) => "i32",
+        WastRet::Core(WastRetCore::I64(_)) => "i64",
+        WastRet::Core(WastRetCore::F32(_)) => "f32",
+        WastRet::Core(WastRetCore::F64(_)) => "f64",
+        _ => unimplemented!("wast ret"),
+    }
 }
 
 pub(crate) fn print_includes(out: &mut impl Write) -> Result<()> {
