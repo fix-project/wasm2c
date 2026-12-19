@@ -1,3 +1,4 @@
+use crate::indent::IndentWriter;
 use crate::module::{Module, RUNTIME_NAMESPACE};
 use anyhow::{Result, bail};
 use itertools::Itertools;
@@ -47,7 +48,7 @@ pub(crate) struct ExpressionPrinter<'w, W> {
     push_counter: usize,
     label_counter: usize,
     reachable: bool,
-    out: &'w mut W,
+    out: &'w mut IndentWriter<W>,
 }
 
 // Implementations of a few operators.
@@ -368,13 +369,17 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
         self.label_counter += 1;
         match kind {
             FrameKind::Block => writeln!(self.out, "{{")?,
-            FrameKind::Loop => writeln!(self.out, "loop{idx}: {{")?,
+            FrameKind::Loop => {
+                self.out.dedent();
+                writeln!(self.out, "loop{idx}: {{")?;
+            }
             FrameKind::If => {
                 let condition = params.pop().expect("if condition");
                 writeln!(self.out, "if ({condition}) {{")?;
             }
             _ => unreachable!(),
         }
+        self.out.indent();
         self.restore_params(&params);
         self.frames.push(BlockFrame {
             idx,
@@ -394,7 +399,9 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
         // save whether the then-arm reaches its end before resetting for else
         block.falls_through = self.reachable;
         self.stack.truncate(frame.height);
+        self.out.dedent();
         writeln!(self.out, "}} else {{")?;
+        self.out.indent();
         self.reachable = true;
         Ok(())
     }
@@ -427,7 +434,9 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
     fn visit_br_if(&mut self, relative_depth: u32, mut params: Params) -> Result<()> {
         let condition = params.pop().expect("br_if condition");
         writeln!(self.out, "if ({condition}) {{")?;
+        self.out.indent();
         self.print_branch(relative_depth, &params)?;
+        self.out.dedent();
         writeln!(self.out, "}}")?;
         // arguments remain on stack if branch isn't taken
         self.restore_params(&params);
@@ -438,6 +447,7 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
         let index = params.pop().expect("br_table index");
         let default = targets.default();
         writeln!(self.out, "switch ({index}) {{")?;
+        self.out.indent();
         for (i, depth) in targets.targets().enumerate() {
             let depth = depth?;
             // deduplicate targets that match default
@@ -446,11 +456,16 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
             }
 
             writeln!(self.out, "case {i}:")?;
+            self.out.indent();
             self.print_branch(depth, &params)?;
+            self.out.dedent();
         }
 
         writeln!(self.out, "default:")?;
+        self.out.indent();
         self.print_branch(default, &params)?;
+        self.out.dedent();
+        self.out.dedent();
         writeln!(self.out, "}}")?;
         self.reachable = false;
         Ok(())
@@ -467,9 +482,14 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
         if self.reachable {
             block.print_result(self.out, &params)?;
         }
+        self.out.dedent();
         writeln!(self.out, "}}")?;
-        if block.branched {
+        if block.kind == FrameKind::Loop {
+            self.out.indent();
+        } else if block.branched {
+            self.out.dedent();
             writeln!(self.out, "block{}: ;", block.idx)?;
+            self.out.indent();
         }
 
         let falls_through = match frame.kind {
@@ -491,7 +511,7 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
         Ok(())
     }
 
-    pub fn new(module: &'w Module<'w>, func_index: u32, out: &'w mut W) -> Self {
+    pub fn new(module: &'w Module<'w>, func_index: u32, out: &'w mut IndentWriter<W>) -> Self {
         Self {
             module,
             func_index,

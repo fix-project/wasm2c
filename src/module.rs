@@ -1,5 +1,6 @@
 use crate::{
     OutputSpec,
+    indent::IndentWriter,
     mangle::{SafeCCName, WasmName, mangle},
     operators::{ExpressionPrinter, const_literal},
 };
@@ -33,11 +34,11 @@ pub fn wasm2c<U: Write>(name: &str, wasm: &[u8], output: &mut OutputSpec<U>) -> 
     let module = Module::new(wasm)?;
 
     // PRINT class declarations (header)
-    module.print_declaration(&class_name, output.header())?;
+    module.print_declaration(&class_name, &mut IndentWriter::new(output.header()))?;
 
     // PRINT function definitions (body)
     print_source_includes(output.body())?;
-    module.into_function_definitions(&class_name, output.body())?;
+    module.into_function_definitions(&class_name, &mut IndentWriter::new(output.body()))?;
 
     Ok(format!("{NAMESPACE}::{class_name}"))
 }
@@ -250,9 +251,14 @@ impl<'a> Module<'a> {
         Ok(())
     }
 
-    fn print_declaration(&self, class_name: &str, output: &mut impl Write) -> Result<()> {
+    fn print_declaration(
+        &self,
+        class_name: &str,
+        output: &mut IndentWriter<impl Write>,
+    ) -> Result<()> {
         writeln!(output, "namespace {NAMESPACE} {{")?;
         writeln!(output, "class {class_name} {{")?;
+        output.indent();
 
         // private globals
         for (index, g) in (self.num_global_imports..).zip(&self.globals) {
@@ -270,7 +276,9 @@ impl<'a> Module<'a> {
             writeln!(output, ";")?;
         }
 
+        output.dedent();
         writeln!(output, "\npublic:")?;
+        output.indent();
 
         // constructor to copy data segments into memory
         if !self.data.is_empty() {
@@ -323,6 +331,7 @@ impl<'a> Module<'a> {
             }
         }
 
+        output.dedent();
         writeln!(output, "}};")?; // class
         writeln!(output, "}}")?; // namespace
         Ok(())
@@ -331,7 +340,7 @@ impl<'a> Module<'a> {
     fn into_function_definitions(
         mut self,
         class_name: &str,
-        output: &mut impl Write,
+        output: &mut IndentWriter<impl Write>,
     ) -> Result<()> {
         writeln!(output, "namespace {NAMESPACE} {{")?;
 
@@ -344,7 +353,9 @@ impl<'a> Module<'a> {
             let name = self.func_names.safe_cc_name(index);
             self.print_signature(&f, format!("{class_name}::{name}"), output)?;
             writeln!(output, " {{")?;
+            output.indent();
             allocs = self.print_body(f, take(&mut allocs), output)?;
+            output.dedent();
             writeln!(output, "}}")?;
         }
 
@@ -406,7 +417,7 @@ impl<'a> Module<'a> {
         &self,
         f: Func,
         allocs: FuncValidatorAllocations,
-        output: &mut impl Write,
+        output: &mut IndentWriter<impl Write>,
     ) -> Result<FuncValidatorAllocations> {
         let Func { func, body } = f;
         let mut reader = body.get_binary_reader();
@@ -441,8 +452,13 @@ impl<'a> Module<'a> {
     }
 
     // copies data segments into memory in order.
-    fn print_constructor(&self, class_name: &str, output: &mut impl Write) -> Result<()> {
+    fn print_constructor(
+        &self,
+        class_name: &str,
+        output: &mut IndentWriter<impl Write>,
+    ) -> Result<()> {
         writeln!(output, "{class_name}::{class_name}() {{")?;
+        output.indent();
         for (i, segment) in self.data.iter().enumerate() {
             let DataKind::Active {
                 memory_index,
@@ -460,6 +476,7 @@ impl<'a> Module<'a> {
                 continue;
             }
             writeln!(output, "static constexpr uint8_t data{i}[] = {{")?;
+            output.indent();
             for line in segment.data.chunks(16) {
                 writeln!(
                     output,
@@ -468,9 +485,11 @@ impl<'a> Module<'a> {
                         .format_with(", ", |b, f| f(&format_args!("{b:#04x}")))
                 )?;
             }
+            output.dedent();
             writeln!(output, "}};")?;
             writeln!(output, "{memory}.init({offset}, data{i});")?;
         }
+        output.dedent();
         writeln!(output, "}}")?;
         Ok(())
     }
