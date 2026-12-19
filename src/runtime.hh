@@ -6,6 +6,7 @@
 #include W2C_RUNTIME
 #else
 
+#include <bit>
 #include <cmath>
 #include <concepts>
 #include <cstdint>
@@ -15,6 +16,7 @@
 #include <new>
 #include <span>
 #include <stdexcept>
+#include <type_traits>
 
 namespace w2c::runtime {
 struct trap_error : std::runtime_error
@@ -25,6 +27,55 @@ struct trap_error : std::runtime_error
 // wasm_rt_trap. TODO: use longjmp instead of C++ exceptions
 [[noreturn]] inline void trap( const char* reason )
 { throw trap_error( reason ); }
+
+template<std::unsigned_integral U>
+U div_u( U x, U y )
+{
+  if ( y == 0 ) [[unlikely]] {
+    trap( "integer divide by zero" );
+  }
+  return x / y;
+}
+
+template<std::unsigned_integral U>
+U div_s( U x, U y )
+{
+  using S = std::make_signed_t<U>;
+  const auto a = std::bit_cast<S>( x );
+  const auto b = std::bit_cast<S>( y );
+  if ( b == 0 ) [[unlikely]] {
+    trap( "integer divide by zero" );
+  }
+  if ( a == std::numeric_limits<S>::min() && b == -1 ) [[unlikely]] {
+    trap( "integer overflow" );
+  }
+  return std::bit_cast<U>( a / b );
+}
+
+template<std::unsigned_integral U>
+U rem_u( U x, U y )
+{
+  if ( y == 0 ) [[unlikely]] {
+    trap( "integer divide by zero" );
+  }
+  return x % y;
+}
+
+template<std::unsigned_integral U>
+U rem_s( U x, U y )
+{
+  using S = std::make_signed_t<U>;
+  const auto a = std::bit_cast<S>( x );
+  const auto b = std::bit_cast<S>( y );
+  if ( b == 0 ) [[unlikely]] {
+    trap( "integer divide by zero" );
+  }
+  // any integer % -1 is 0 in wasm but INT_MIN % -1 is undefined in C++
+  if ( b == -1 ) {
+    return 0;
+  }
+  return std::bit_cast<U>( a % b );
+}
 
 template<std::integral I, std::floating_point F>
 I trunc( F value )
