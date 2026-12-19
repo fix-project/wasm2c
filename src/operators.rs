@@ -1,4 +1,4 @@
-use crate::module::Module;
+use crate::{indent::IndentWriter, module::Module};
 use anyhow::{Result, bail};
 use itertools::Itertools;
 use smallvec::SmallVec;
@@ -37,7 +37,7 @@ pub(crate) struct ExpressionPrinter<'w, W> {
     push_counter: usize,
     label_counter: usize,
     reachable: bool,
-    out: &'w mut W,
+    out: &'w mut IndentWriter<W>,
 }
 
 // Implementations of a few operators.
@@ -214,6 +214,7 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
         let idx = self.label_counter;
         self.label_counter += 1;
         writeln!(self.out, "{{")?;
+        self.out.indent();
 
         self.frames.push(BlockFrame {
             idx,
@@ -284,10 +285,14 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
             self.conclude_block(&block, &params)?;
         }
 
+        self.out.dedent();
         writeln!(self.out, "}}")?;
 
         if block.branched {
+            // clang-format puts labels one level to the left of the following statement.
+            self.out.dedent();
             writeln!(self.out, "block{}: ;", block.idx)?;
+            self.out.indent();
         }
 
         self.reachable = match block.kind {
@@ -310,7 +315,7 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
         Ok(())
     }
 
-    pub fn new(module: &'w Module<'w>, func_index: u32, out: &'w mut W) -> Self {
+    pub fn new(module: &'w Module<'w>, func_index: u32, out: &'w mut IndentWriter<W>) -> Self {
         Self {
             module,
             func_index,
