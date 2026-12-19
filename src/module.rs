@@ -155,7 +155,7 @@ pub struct Module<'a> {
     data: Vec<Data<'a>>,
     exports: Vec<Export<'a>>,
 
-    num_func_imports: u32,
+    pub(crate) num_func_imports: u32,
     num_global_imports: u32,
 }
 

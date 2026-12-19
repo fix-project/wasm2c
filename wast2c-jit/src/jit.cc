@@ -104,6 +104,8 @@ NotNull<clang::CompilerInvocation> make_compiler_invocation( const char* input_p
     // use strict C++ warnings, but turn off some for the generated code:
     "-Wno-unused-variable",
     "-Wno-unused-parameter",
+    "-Wno-unused-but-set-variable",
+    "-Wno-unused-but-set-parameter",
     "-Wno-unused-label",
     "-Wno-unused-private-field",
     "-fsyntax-only", // FrontendAction decides what actually happens later
