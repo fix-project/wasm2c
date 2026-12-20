@@ -3,6 +3,7 @@ use anyhow::{Result, bail};
 use indoc::writedoc;
 use itertools::Itertools;
 use std::{fmt::Display, io::Write};
+use wasmparser::{Validator, WasmFeatures};
 use wast::core::{NanPattern, WastArgCore, WastRetCore};
 use wast::lexer::Lexer;
 use wast::parser::{self, ParseBuffer};
@@ -162,6 +163,59 @@ pub fn wast2c<U: Write>(
                      }}\n"
                 )?;
             }
+
+            // (yoinked from wasm-tools src/bin/wasm-tools/wast.rs)
+            // "For `assert_malformed` it means that either converting this
+            // test case to binary should fail, or that parsing the binary
+            // should fail. Currently there's no distinction as to which
+            // step should fail."
+            WastDirective::AssertMalformed { mut module, .. } => {
+                let malformed = match module.encode() {
+                    // does not encode into binary correctly
+                    // malformed = TRUE
+                    Err(_) => true,
+                    // malformed = whether the binary parses correctly
+                    Ok(bytes) => !parses(&bytes),
+                };
+
+                if malformed {
+                    writeln!(cc, "g_success_count++;")?;
+                } else {
+                    writeln!(
+                        cc,
+                        "std::println(stderr, \"error, expected malformed module on {line_no}\");"
+                    )?;
+                }
+            }
+
+            // (yoinked from wasm-tools wast.rs)
+            // "For `assert_invalid` tests it should be the case that
+            // everything parses.
+            WastDirective::AssertInvalid { mut module, .. } => {
+                let invalid = match module.encode() {
+                    // does not encode to binary correctly
+                    // invalid = FALSE (malformed, not invalid)
+                    Err(_) => false,
+
+                    // binary does not parse
+                    // invalid = FALSE (malformed, not invalid)
+                    Ok(bytes) if !parses(&bytes) => false,
+
+                    // invalid = whether validation fails
+                    Ok(bytes) => Validator::new_with_features(WasmFeatures::WASM1)
+                        .validate_all(&bytes)
+                        .is_err(),
+                };
+
+                if invalid {
+                    writeln!(cc, "g_success_count++;")?;
+                } else {
+                    writeln!(
+                        cc,
+                        "std::println(stderr, \"error, expected invalid module on {line_no}\");"
+                    )?;
+                }
+            }
             _ => {}
         }
     }
@@ -177,6 +231,19 @@ pub fn wast2c<U: Write>(
     )?;
 
     Ok(num_directives)
+}
+
+// whether a binary module parses using WASM 1.0 features
+fn parses(bytes: &[u8]) -> bool {
+    let mut parser = wasmparser::Parser::new(0);
+    parser.set_features(WasmFeatures::WASM1);
+
+    // Re: parse_custom = false
+    // the spec grammar gives custom section contents as byte*,
+    // which any bytes match, so everything parses. Therefore,
+    // we can simply not parse the custom section.
+    // see: https://www.w3.org/TR/wasm-core-1/#custom-section
+    wasm_tools::parse_binary_wasm(parser, bytes, false).is_ok()
 }
 
 fn call_expr(exec: &WastExecute<'_>, instance: Option<&str>) -> Option<String> {
