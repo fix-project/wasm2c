@@ -14,7 +14,8 @@ use wasmparser::{
 };
 
 /* STRING CONSTANTS */
-static W2CC: &str = "w2cc_";
+// namespace for generated module classes (the runtime uses w2cc)
+static NAMESPACE: &str = "w2c";
 static RUNTIME: &str = include_str!("runtime.hh");
 
 pub fn wasm2c<U: Write>(name: &str, wasm: &[u8], output: &mut OutputSpec<U>) -> Result<String> {
@@ -25,7 +26,7 @@ pub fn wasm2c<U: Write>(name: &str, wasm: &[u8], output: &mut OutputSpec<U>) -> 
         writeln!(cc, "#include \"{hh_include}\"")?;
     }
 
-    let class_name = format!("{W2CC}{}", mangle(name));
+    let class_name = mangle(name).to_string();
 
     let module = Module::new(wasm)?;
 
@@ -36,7 +37,7 @@ pub fn wasm2c<U: Write>(name: &str, wasm: &[u8], output: &mut OutputSpec<U>) -> 
     print_source_includes(output.body())?;
     module.into_function_definitions(&class_name, output.body())?;
 
-    Ok(class_name)
+    Ok(format!("{NAMESPACE}::{class_name}"))
 }
 
 pub(crate) fn print_header_includes(out: &mut impl Write) -> Result<()> {
@@ -248,6 +249,7 @@ impl<'a> Module<'a> {
     }
 
     fn print_declaration(&self, class_name: &str, output: &mut impl Write) -> Result<()> {
+        writeln!(output, "namespace {NAMESPACE} {{")?;
         writeln!(output, "class {class_name} {{")?;
 
         // private globals
@@ -316,7 +318,8 @@ impl<'a> Module<'a> {
             }
         }
 
-        writeln!(output, "}};")?;
+        writeln!(output, "}};")?; // class
+        writeln!(output, "}}")?; // namespace
         Ok(())
     }
 
@@ -325,6 +328,8 @@ impl<'a> Module<'a> {
         class_name: &str,
         output: &mut impl Write,
     ) -> Result<()> {
+        writeln!(output, "namespace {NAMESPACE} {{")?;
+
         if !self.data.is_empty() {
             self.print_constructor(class_name, output)?;
         }
@@ -337,6 +342,8 @@ impl<'a> Module<'a> {
             allocs = self.print_body(f, take(&mut allocs), output)?;
             writeln!(output, "}}")?;
         }
+
+        writeln!(output, "}}")?; // namespace
         Ok(())
     }
 
