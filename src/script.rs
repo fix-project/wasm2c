@@ -1,3 +1,4 @@
+use crate::module::{NAMESPACE, RUNTIME_NAMESPACE};
 use crate::{OutputSpec, mangle::mangle, wasm2c};
 use anyhow::{Result, bail};
 use indoc::writedoc;
@@ -158,7 +159,7 @@ pub fn wast2c<U: Write>(
                     "try {{
                        {call};
                        std::println(stderr, \"error, expected a trap on {line_no}\");
-                     }} catch (const w2cc::trap_error&) {{
+                     }} catch (const {NAMESPACE}::{RUNTIME_NAMESPACE}::trap_error&) {{
                        g_success_count++;
                      }}\n"
                 )?;

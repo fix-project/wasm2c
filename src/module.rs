@@ -14,8 +14,10 @@ use wasmparser::{
 };
 
 /* STRING CONSTANTS */
-// namespace for generated module classes (the runtime uses w2cc)
-static NAMESPACE: &str = "w2c";
+// namespace for generated module classes
+pub(crate) const NAMESPACE: &str = "w2c";
+// namespace for the runtime, nested inside NAMESPACE (i.e. w2c::runtime) (must match runtime.hh)
+pub(crate) const RUNTIME_NAMESPACE: &str = "runtime";
 static RUNTIME: &str = include_str!("runtime.hh");
 
 pub fn wasm2c<U: Write>(name: &str, wasm: &[u8], output: &mut OutputSpec<U>) -> Result<String> {
@@ -311,7 +313,10 @@ impl<'a> Module<'a> {
                 ExternalKind::Memory => {
                     // exported as a reference to the memory
                     let memory_name = self.memory_names.safe_cc_name(*index);
-                    writeln!(output, "w2cc::memory& {name}() {{ return {memory_name}; }}")?;
+                    writeln!(
+                        output,
+                        "{RUNTIME_NAMESPACE}::memory& {name}() {{ return {memory_name}; }}"
+                    )?;
                 }
 
                 _ => bail!("unimplemented export kind: {kind:?}"),
@@ -363,7 +368,7 @@ impl<'a> Module<'a> {
         let max_pages = memory.maximum.unwrap_or(65536); // default to 4 GiB limit
         writeln!(
             output,
-            "w2cc::memory {name}{{{}, {max_pages}}};",
+            "{RUNTIME_NAMESPACE}::memory {name}{{{}, {max_pages}}};",
             memory.initial
         )?;
         Ok(())

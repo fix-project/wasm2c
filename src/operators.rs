@@ -1,4 +1,4 @@
-use crate::module::Module;
+use crate::module::{Module, RUNTIME_NAMESPACE};
 use anyhow::{Result, bail};
 use itertools::Itertools;
 use smallvec::SmallVec;
@@ -74,16 +74,22 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
             F32Le | F64Le => self.push(format!("static_cast<i32>({} <= {})", params[0], params[1])),
             F32Ge | F64Ge => self.push(format!("static_cast<i32>({} >= {})", params[0], params[1])),
             F32Abs | F64Abs => self.push(format!("std::abs({})", params[0])),
-            F32Ceil | F64Ceil => self.push(format!("w2cc::ceil({})", params[0])),
+            F32Ceil | F64Ceil => self.push(format!("{RUNTIME_NAMESPACE}::ceil({})", params[0])),
             F32Copysign | F64Copysign => {
                 self.push(format!("std::copysign({}, {})", params[0], params[1]))
             }
-            F32Floor | F64Floor => self.push(format!("w2cc::floor({})", params[0])),
-            F32Min | F64Min => self.push(format!("w2cc::min({}, {})", params[0], params[1])),
-            F32Max | F64Max => self.push(format!("w2cc::max({}, {})", params[0], params[1])),
+            F32Floor | F64Floor => self.push(format!("{RUNTIME_NAMESPACE}::floor({})", params[0])),
+            F32Min | F64Min => self.push(format!(
+                "{RUNTIME_NAMESPACE}::min({}, {})",
+                params[0], params[1]
+            )),
+            F32Max | F64Max => self.push(format!(
+                "{RUNTIME_NAMESPACE}::max({}, {})",
+                params[0], params[1]
+            )),
             F32Nearest | F64Nearest => self.push(format!("std::nearbyint({})", params[0])),
             F32Sqrt | F64Sqrt => self.push(format!("std::sqrt({})", params[0])),
-            F32Trunc | F64Trunc => self.push(format!("w2cc::trunc({})", params[0])),
+            F32Trunc | F64Trunc => self.push(format!("{RUNTIME_NAMESPACE}::trunc({})", params[0])),
             I32ReinterpretF32 => self.push(format!("std::bit_cast<i32>({})", params[0])),
             I64ReinterpretF64 => self.push(format!("std::bit_cast<i64>({})", params[0])),
             F32ReinterpretI32 => self.push(format!("std::bit_cast<f32>({})", params[0])),
@@ -113,29 +119,35 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
             F32DemoteF64 => self.push(format!("static_cast<f32>({})", params[0])),
             F64PromoteF32 => self.push(format!("static_cast<f64>({})", params[0])),
             I32TruncF32S | I32TruncF64S => self.push(format!(
-                "std::bit_cast<i32>(w2cc::trunc<int32_t>({}))",
+                "std::bit_cast<i32>({RUNTIME_NAMESPACE}::trunc<int32_t>({}))",
                 params[0]
             )),
             I64TruncF32S | I64TruncF64S => self.push(format!(
-                "std::bit_cast<i64>(w2cc::trunc<int64_t>({}))",
+                "std::bit_cast<i64>({RUNTIME_NAMESPACE}::trunc<int64_t>({}))",
                 params[0]
             )),
-            I32TruncF32U | I32TruncF64U => self.push(format!("w2cc::trunc<i32>({})", params[0])),
-            I64TruncF32U | I64TruncF64U => self.push(format!("w2cc::trunc<i64>({})", params[0])),
+            I32TruncF32U | I32TruncF64U => {
+                self.push(format!("{RUNTIME_NAMESPACE}::trunc<i32>({})", params[0]))
+            }
+            I64TruncF32U | I64TruncF64U => {
+                self.push(format!("{RUNTIME_NAMESPACE}::trunc<i64>({})", params[0]))
+            }
             I32TruncSatF32S | I32TruncSatF64S => self.push(format!(
-                "std::bit_cast<i32>(w2cc::trunc_sat<int32_t>({}))",
+                "std::bit_cast<i32>({RUNTIME_NAMESPACE}::trunc_sat<int32_t>({}))",
                 params[0]
             )),
             I64TruncSatF32S | I64TruncSatF64S => self.push(format!(
-                "std::bit_cast<i64>(w2cc::trunc_sat<int64_t>({}))",
+                "std::bit_cast<i64>({RUNTIME_NAMESPACE}::trunc_sat<int64_t>({}))",
                 params[0]
             )),
-            I32TruncSatF32U | I32TruncSatF64U => {
-                self.push(format!("w2cc::trunc_sat<i32>({})", params[0]))
-            }
-            I64TruncSatF32U | I64TruncSatF64U => {
-                self.push(format!("w2cc::trunc_sat<i64>({})", params[0]))
-            }
+            I32TruncSatF32U | I32TruncSatF64U => self.push(format!(
+                "{RUNTIME_NAMESPACE}::trunc_sat<i32>({})",
+                params[0]
+            )),
+            I64TruncSatF32U | I64TruncSatF64U => self.push(format!(
+                "{RUNTIME_NAMESPACE}::trunc_sat<i64>({})",
+                params[0]
+            )),
             Drop => Ok(()),
             Block { blockty } => self.visit_block(*blockty, params),
             Br { relative_depth } => self.visit_br(*relative_depth, params),
