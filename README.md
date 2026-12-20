@@ -16,3 +16,7 @@ Pass a file or directory with `cargo run -p wast2c-jit -- path/to/*`.
 The WebAssembly 1.0 tests come from the WebAssembly/testsuite repository
 pinned to the first commit after the release of WebAssembly 1.0 from
 December 5th, 2019.
+
+## Compiler Flags
+
+Compile with `-fno-finite-loops` (Clang/GCC). Unlike WebAssembly, C++23 considers infinite loops without side effects undefined behavior, and optimizer may change program behavior by assuming the loops terminate.
