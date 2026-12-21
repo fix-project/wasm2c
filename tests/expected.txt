@@ -2,12 +2,13 @@ const.wast: 2/2 tests passed.
 floating-gaps.wast: 160/160 tests passed.
 floating.wast: 2478/2478 tests passed.
 locals.wat: 1/1 tests passed.
+mangling.wast: 8/8 tests passed.
 nan.wast: 6/6 tests passed.
 params.wat: 1/1 tests passed.
 seven.wast: 2/2 tests passed.
 simple-globals.wast: 19/19 tests passed.
 simple-memory.wast: 34/34 tests passed.
-address.wast error: failed to run C++ source code.
+address.wast: 243/243 tests passed.
 align.wast error: operator LocalSet unimplemented.
 binary-leb128.wast: 81/81 tests passed.
 binary.wast error: operator If unimplemented.
@@ -34,9 +35,9 @@ f64_bitwise.wast: 364/364 tests passed.
 f64_cmp.wast: 2407/2407 tests passed.
 fac.wast error: operator I64Eq unimplemented.
 float_exprs.wast error: operator Loop unimplemented.
-float_literals.wast error: failed to run C++ source code.
-float_memory.wast error: failed to run C++ source code.
-float_misc.wast error: failed to run C++ source code.
+float_literals.wast: 161/161 tests passed.
+float_memory.wast: 42/90 tests passed.
+float_misc.wast: 441/441 tests passed.
 forward.wast error: operator I32Eq unimplemented.
 func.wast error: operator Unreachable unimplemented.
 func_ptrs.wast error: operator Call unimplemented.
