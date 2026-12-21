@@ -29,6 +29,7 @@ fn llvm_config(option: &str) -> String {
         .to_owned()
 }
 
+const RUNTIME_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/runtime");
 const SOURCE: &str = "src/jit.cc";
 
 const CC_WARNINGS: &[&str] = &[
@@ -99,6 +100,7 @@ fn c_string_literal(bytes: &[u8]) -> String {
 
 fn main() {
     println!("cargo::rerun-if-changed={SOURCE}");
+    println!("cargo::rerun-if-changed={RUNTIME_DIRECTORY}");
 
     assert!(
         llvm_config("--version").starts_with("22."),
@@ -133,13 +135,29 @@ fn main() {
                     .as_str(),
             ),
         )
-        .file(SOURCE);
+        .define(
+            "RUNTIME_DIRECTORY",
+            Some(c_string_literal(RUNTIME_DIRECTORY.as_bytes()).as_str()),
+        )
+        .file(SOURCE)
+        // compile the runtime for scripts
+        .file(format!("{RUNTIME_DIRECTORY}/wasm-rt-impl.cc"))
+        .file(format!("{RUNTIME_DIRECTORY}/wasm-rt-guard-impl.cc"))
+        // prevent linker from dropping it since only the scripts use runtime
+        .link_lib_modifier("+whole-archive");
     for flag in CC_WARNINGS {
         build.flag(flag);
     }
 
     write_compile_commands(&build);
     build.compile("jit");
+
+    // linux and apple linkers use different conventions
+    let export_all = match env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("macos") => "-Wl,-export_dynamic",
+        _ => "-Wl,--export-dynamic",
+    };
+    println!("cargo::rustc-link-arg={export_all}");
 
     println!("cargo::rustc-link-search=native={libdir}");
     println!("cargo::rustc-link-lib=dylib=clang-cpp");

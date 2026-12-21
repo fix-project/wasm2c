@@ -51,6 +51,10 @@
 #error "CC_WARNINGS must be defined by build.rs"
 #endif
 
+#ifndef RUNTIME_DIRECTORY
+#error "RUNTIME_DIRECTORY must be defined by build.rs"
+#endif
+
 using namespace llvm;
 
 namespace {
@@ -97,7 +101,10 @@ NotNull<clang::CompilerInvocation> make_compiler_invocation( const char* input_p
     target.c_str(),
     "-std=c++23",
     "-fno-finite-loops",
+    "-I",
+    RUNTIME_DIRECTORY,
     "-fPIC",
+    "-fasynchronous-unwind-tables",
     "-fpch-instantiate-templates",
     "-resource-dir",
     resource_dir.c_str(),
