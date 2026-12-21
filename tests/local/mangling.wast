@@ -10,8 +10,7 @@
   ;; rule 2
   ;; double underscore, starts with underscore, ends with underscore
   (func (export "a__b") (result i32) (i32.const 4))
-  ;; needs prefixes or something
-  ;; (func (export "_x") (result i32) (i32.const 5))
+  (func (export "_x") (result i32) (i32.const 5))
   (func (export "x_") (result i32) (i32.const 6))
 
   ;; rule 3
@@ -23,6 +22,6 @@
 (assert_return (invoke "x0x1A") (i32.const 2))
 (assert_return (invoke "x0xZA") (i32.const 3))
 (assert_return (invoke "a__b") (i32.const 4))
-;; (assert_return (invoke "_x") (i32.const 5))
+(assert_return (invoke "_x") (i32.const 5))
 (assert_return (invoke "x_") (i32.const 6))
 (assert_return (invoke "xÅ") (i32.const 7))

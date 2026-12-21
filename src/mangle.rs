@@ -15,6 +15,11 @@ use std::fmt::{Display, Formatter, Result};
 //    underscore, is escaped
 // 3) otherwise, any alphanumeric character (or underscore) is kept as-is,
 //    and any other character is escaped
+// 4) if the resulting name from 1-3 is empty ("") or begins with a digit,
+//    an underscore '_' is prepended (note that this serves a different
+//    purpose than step 2; step 2 ensures that no prefix or suffix can
+//    conflict with the mangled name, and this step ensures that the name
+//    is valid C++ at all)
 //
 // "Escaped" means the character is represented with the sequence "0xAB",
 // where A B are hex digits (0-9, A-F) representing the character's
@@ -81,5 +86,12 @@ pub(crate) fn mangle(name: WasmName) -> SafeCCName {
             last_was_underscore = ch == b'_';
         }
     }
+
+    // if name is empty or starts with a digit, prepend `_` to
+    // make it a safe name
+    if out.is_empty() || out.starts_with(|c: char| c.is_ascii_digit()) {
+        out.insert(0, '_');
+    }
+
     SafeCCName(out)
 }
