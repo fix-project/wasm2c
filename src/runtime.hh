@@ -1,9 +1,9 @@
-// Can be replaced by compiling with -DW2CC_RUNTIME="custom_runtime.hh"
-#ifndef W2CC_RUNTIME_HH
-#define W2CC_RUNTIME_HH
+// Can be replaced by compiling with -DW2C_RUNTIME="custom_runtime.hh"
+#ifndef W2C_RUNTIME_HH
+#define W2C_RUNTIME_HH
 
-#ifdef W2CC_RUNTIME
-#include W2CC_RUNTIME
+#ifdef W2C_RUNTIME
+#include W2C_RUNTIME
 #else
 
 #include <cmath>
@@ -16,7 +16,7 @@
 #include <span>
 #include <stdexcept>
 
-namespace w2cc {
+namespace w2c::runtime {
 struct trap_error : std::runtime_error
 {
   using std::runtime_error::runtime_error;
@@ -165,7 +165,7 @@ private:
   uint64_t max_pages_;
 };
 
-}
+} // namespace w2c::runtime
 
-#endif // W2CC_RUNTIME
-#endif // W2CC_RUNTIME_HH
+#endif // W2C_RUNTIME
+#endif // W2C_RUNTIME_HH
