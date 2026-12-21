@@ -7,7 +7,8 @@ use std::{
     io::Write,
 };
 use wasmparser::{
-    BlockType, Frame, FrameKind, FuncValidator, MemArg, Operator, ValType, WasmModuleResources,
+    BlockType, BrTable, Frame, FrameKind, FuncValidator, MemArg, Operator, ValType,
+    WasmModuleResources,
 };
 
 #[derive(Copy, Clone)]
@@ -19,13 +20,22 @@ impl Display for Operand {
     }
 }
 
-#[derive(Clone)]
 struct BlockFrame {
     // 0 is reserved for the function frame.
     idx: usize,
     kind: FrameKind,
     result: Option<Operand>,
-    branched: bool,
+    branched: bool,      // whether a branch targets end of this block
+    falls_through: bool, // whether the then-arm reaches its end normally
+}
+
+impl BlockFrame {
+    fn print_result(&self, out: &mut impl Write, params: &[Operand]) -> Result<()> {
+        if let Some(slot) = self.result {
+            writeln!(out, "{slot} = {};", params[0])?;
+        }
+        Ok(())
+    }
 }
 
 pub(crate) struct ExpressionPrinter<'w, W> {
@@ -228,8 +238,17 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
             }
             Return => self.visit_return(&params),
             Call { function_index } => self.visit_call(*function_index, params),
-            Block { blockty } => self.visit_block(*blockty, params),
-            Br { relative_depth } => self.visit_br(*relative_depth, params),
+            Block { blockty } => self.visit_block(FrameKind::Block, *blockty, params),
+            Loop { blockty } => self.visit_block(FrameKind::Loop, *blockty, params),
+            If { blockty } => self.visit_block(FrameKind::If, *blockty, params),
+            Else => self.visit_else(params, frame),
+            Br { relative_depth } => {
+                self.print_branch(*relative_depth, &params)?;
+                self.reachable = false;
+                Ok(())
+            }
+            BrIf { relative_depth } => self.visit_br_if(*relative_depth, params),
+            BrTable { targets } => self.visit_br_table(targets, params),
             End => self.visit_end(params, frame),
             GlobalGet { global_index } => {
                 self.push(self.module.global_names.safe_cc_name(*global_index))
@@ -332,9 +351,12 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
         Ok(())
     }
 
-    fn visit_block(&mut self, blockty: BlockType, params: Params) -> Result<()> {
-        self.restore_params(&params);
-
+    fn visit_block(
+        &mut self,
+        kind: FrameKind,
+        blockty: BlockType,
+        mut params: Params,
+    ) -> Result<()> {
         // Declare result before entering the block
         let result = match blockty {
             BlockType::Empty => None,
@@ -344,19 +366,41 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
 
         let idx = self.label_counter;
         self.label_counter += 1;
-        writeln!(self.out, "{{")?;
-
+        match kind {
+            FrameKind::Block => writeln!(self.out, "{{")?,
+            FrameKind::Loop => writeln!(self.out, "loop{idx}: {{")?,
+            FrameKind::If => {
+                let condition = params.pop().expect("if condition");
+                writeln!(self.out, "if ({condition}) {{")?;
+            }
+            _ => unreachable!(),
+        }
+        self.restore_params(&params);
         self.frames.push(BlockFrame {
             idx,
-            kind: FrameKind::Block,
+            kind,
             result,
             branched: false,
+            falls_through: false,
         });
-
         Ok(())
     }
 
-    fn visit_br(&mut self, relative_depth: u32, params: Params) -> Result<()> {
+    fn visit_else(&mut self, params: Params, frame: Frame) -> Result<()> {
+        let block = self.frames.last_mut().expect("if frame");
+        if self.reachable {
+            block.print_result(self.out, &params)?;
+        }
+        // save whether the then-arm reaches its end before resetting for else
+        block.falls_through = self.reachable;
+        self.stack.truncate(frame.height);
+        writeln!(self.out, "}} else {{")?;
+        self.reachable = true;
+        Ok(())
+    }
+
+    // only print and leave reachability tracking to caller
+    fn print_branch(&mut self, relative_depth: u32, params: &[Operand]) -> Result<()> {
         let target_index = self
             .frames
             .len()
@@ -366,69 +410,77 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
         // Frame 0 is the implicit function frame, so branching to it is
         // equivalent to an early return.
         if target_index == 0 {
-            return self.visit_return(&params);
+            return Self::print_return(self.out, params);
         }
 
-        let target = self.frames[target_index].clone();
-        match target.kind {
-            FrameKind::Block => {}
-            kind => bail!("unimplemented branch to {kind:?} frame"),
+        let target = &mut self.frames[target_index];
+        if target.kind == FrameKind::Loop {
+            writeln!(self.out, "goto loop{};", target.idx)?;
+        } else {
+            target.print_result(self.out, params)?;
+            writeln!(self.out, "goto block{};", target.idx)?;
+            target.branched = true;
+        }
+        Ok(())
+    }
+
+    fn visit_br_if(&mut self, relative_depth: u32, mut params: Params) -> Result<()> {
+        let condition = params.pop().expect("br_if condition");
+        writeln!(self.out, "if ({condition}) {{")?;
+        self.print_branch(relative_depth, &params)?;
+        writeln!(self.out, "}}")?;
+        // arguments remain on stack if branch isn't taken
+        self.restore_params(&params);
+        Ok(())
+    }
+
+    fn visit_br_table(&mut self, targets: &BrTable<'_>, mut params: Params) -> Result<()> {
+        let index = params.pop().expect("br_table index");
+        let default = targets.default();
+        writeln!(self.out, "switch ({index}) {{")?;
+        for (i, depth) in targets.targets().enumerate() {
+            let depth = depth?;
+            // deduplicate targets that match default
+            if depth == default {
+                continue;
+            }
+
+            writeln!(self.out, "case {i}:")?;
+            self.print_branch(depth, &params)?;
         }
 
-        // Conclude block once we're unconditionally branching out
-        self.conclude_block(&target, &params)?;
-        writeln!(self.out, "goto block{};", target.idx)?;
-
-        self.frames[target_index].branched = true;
+        writeln!(self.out, "default:")?;
+        self.print_branch(default, &params)?;
+        writeln!(self.out, "}}")?;
         self.reachable = false;
-
         Ok(())
     }
 
     fn visit_end(&mut self, params: Params, frame: Frame) -> Result<()> {
-        // function end
-        if self.frames.len() == 1 {
-            return self.end_function(params, frame);
-        }
-
-        match self.current_block().kind {
-            FrameKind::Block => self.end_block(params, frame),
-            _ => bail!("unimplemented block kind"),
-        }
-    }
-
-    fn end_function(&mut self, params: Params, frame: Frame) -> Result<()> {
-        self.stack.truncate(frame.height);
-        self.restore_params(&params);
-        self.frames.pop();
-        Ok(())
-    }
-
-    fn end_block(&mut self, params: Params, frame: Frame) -> Result<()> {
-        // close block out, put goto label, and drain block results
         let block = self.frames.pop().expect("block frame");
         self.stack.truncate(frame.height);
-
-        if self.reachable {
-            self.conclude_block(&block, &params)?;
+        if self.frames.is_empty() {
+            self.restore_params(&params);
+            return Ok(());
         }
 
+        if self.reachable {
+            block.print_result(self.out, &params)?;
+        }
         writeln!(self.out, "}}")?;
-
         if block.branched {
             writeln!(self.out, "block{}: ;", block.idx)?;
         }
 
-        self.reachable = match block.kind {
-            // branching to a loop causes a loop
-            FrameKind::Loop => self.reachable,
-            _ => self.reachable || block.branched,
+        let falls_through = match frame.kind {
+            FrameKind::If => true, // no else so false path always possible
+            FrameKind::Else => block.falls_through || self.reachable,
+            _ => self.reachable,
         };
-
+        self.reachable = falls_through || block.branched;
         if self.reachable {
             self.stack.extend(block.result);
         }
-
         self.pending.clear();
         Ok(())
     }
@@ -451,6 +503,7 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
                 kind: FrameKind::Block,
                 result: None,
                 branched: false,
+                falls_through: false,
             }],
             push_counter: 0,
             label_counter: 1,
@@ -484,18 +537,6 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
         self.pending.clear();
     }
 
-    fn current_block(&self) -> &BlockFrame {
-        self.frames.last().expect("control frame")
-    }
-
-    fn conclude_block(&mut self, block: &BlockFrame, params: &Params) -> Result<()> {
-        if let Some(slot) = block.result {
-            writeln!(self.out, "{slot} = {};", params[0])?;
-        }
-
-        Ok(())
-    }
-
     // public entry point -- called on each operator
     pub fn op<T: WasmModuleResources>(
         &mut self,
@@ -509,12 +550,12 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
             // the validator doesn't, so we just wait until our frames and the
             // validators frames line up again to indicate we've ended the
             // unreachable
-            if matches!(op, Operator::End)
+            if matches!(op, Operator::Else | Operator::End)
                 && validator.control_stack_height() as usize == self.frames.len()
             {
                 let frame = validator.get_control_frame(0).copied().expect("frame");
                 validator.op(offset, op)?;
-                self.visit_end(Params::new(), frame)?;
+                self.do_operator(op, Params::new(), frame)?;
             } else {
                 validator.op(offset, op)?;
             }
@@ -522,7 +563,7 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
             return Ok(());
         }
 
-        // Collect arity, top control frame, and params before validation changes the validator's state.
+        // Collect arity and top control frame before validation changes the validator's state.
         let Some((num_params, num_results)) = op.operator_arity(validator) else {
             validator.op(offset, op)?; // report validation error
             panic!("operator valid but missing arity");
@@ -531,11 +572,10 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
         let num_results: usize = num_results.try_into().unwrap();
         let frame = validator.get_control_frame(0).copied().expect("frame");
 
+        // validate first to avoid popping from underflowing stack
+        validator.op(offset, op)?;
         let split = self.stack.len() - num_params;
         let params: Params = self.stack.drain(split..).collect();
-
-        // validate the operator
-        validator.op(offset, op)?;
 
         // collect results
         for i in 0..num_results {

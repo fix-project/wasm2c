@@ -96,6 +96,7 @@ NotNull<clang::CompilerInvocation> make_compiler_invocation( const char* input_p
     CLANG_PATH,
     target.c_str(),
     "-std=c++23",
+    "-fno-finite-loops",
     "-fPIC",
     "-fpch-instantiate-templates",
     "-resource-dir",
