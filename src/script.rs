@@ -1,5 +1,5 @@
 use crate::module::{NAMESPACE, RUNTIME_NAMESPACE};
-use crate::{OutputSpec, mangle::mangle, wasm2c};
+use crate::{OutputSpec, indent::IndentWriter, mangle::mangle, wasm2c};
 use anyhow::{Result, bail};
 use indoc::writedoc;
 use itertools::Itertools;
@@ -82,10 +82,14 @@ pub fn wast2c<U: Write>(
            assert_true(std::bit_cast<uint64_t>(x) == std::bit_cast<uint64_t>(y), line_no);
          }}
 
-         extern \"C\" unsigned int run(void) {{
-         g_success_count = 0;
-         try {{\n"
+         extern \"C\" unsigned int run(void) {{\n"
     )?;
+
+    let mut cc = IndentWriter::new(cc);
+    cc.indent();
+    writeln!(cc, "g_success_count = 0;")?;
+    writeln!(cc, "try {{")?;
+    cc.indent();
 
     // loop through every directive/command in the Wast script.
     // right now we only support "module" and "assert_return" comamnds
@@ -111,6 +115,7 @@ pub fn wast2c<U: Write>(
                 let line_no = span.linecol_in(text).0;
 
                 writeln!(cc, "{{")?;
+                cc.indent();
 
                 match results.iter().as_slice() {
                     [] => {} // do nothing
@@ -145,6 +150,7 @@ pub fn wast2c<U: Write>(
                     )?;
                 }
 
+                cc.dedent();
                 writeln!(cc, "}}")?;
             }
             WastDirective::AssertTrap { exec, span, .. } => {
@@ -222,14 +228,16 @@ pub fn wast2c<U: Write>(
     }
 
     // prevent escaping run()
+    cc.dedent();
     writedoc!(
         cc,
         "}} catch (const std::exception& e) {{
            std::println(stderr, \"error, unexpected exception: {{}}\", e.what());
          }}
-         return g_success_count;
-         }}\n"
+         return g_success_count;\n"
     )?;
+    cc.dedent();
+    writeln!(cc, "}}")?;
 
     Ok(num_directives)
 }

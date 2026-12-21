@@ -1,3 +1,4 @@
+mod indent;
 mod mangle;
 mod module;
 mod operators;
