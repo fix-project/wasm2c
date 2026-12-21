@@ -239,6 +239,7 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
             }
             Return => self.visit_return(&params),
             Call { function_index } => self.visit_call(*function_index, params),
+            CallIndirect { table_index, .. } => self.visit_call_indirect(*table_index, params),
             Block { blockty } => self.visit_block(FrameKind::Block, *blockty, params),
             Loop { blockty } => self.visit_block(FrameKind::Loop, *blockty, params),
             If { blockty } => self.visit_block(FrameKind::If, *blockty, params),
@@ -330,6 +331,21 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
                 Ok(())
             }
             [_] => self.push(format_args!("this->{name}({args})")),
+            _ => bail!("unimplemented multi-value"),
+        }
+    }
+
+    fn visit_call_indirect(&mut self, table_index: u32, mut params: Params) -> Result<()> {
+        let table = self.module.table_names.safe_cc_name(table_index);
+        // move the table slot index from last argument to first
+        params.rotate_right(1);
+        let args = params.iter().format(", ");
+        match self.pending.as_slice() {
+            [] => {
+                writeln!(self.out, "{table}.call_indirect<void>({args});")?;
+                Ok(())
+            }
+            &[result] => self.push(format_args!("{table}.call_indirect<{result}>({args})")),
             _ => bail!("unimplemented multi-value"),
         }
     }
