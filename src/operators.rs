@@ -52,6 +52,17 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
                     .local_names
                     .safe_cc_name(self.func_index, *local_index),
             ),
+            LocalSet { local_index } | LocalTee { local_index } => {
+                let name = self
+                    .module
+                    .local_names
+                    .safe_cc_name(self.func_index, *local_index);
+                writeln!(self.out, "{name} = {};", params[0])?;
+                if matches!(op, LocalTee { .. }) {
+                    self.restore_params(&params);
+                }
+                Ok(())
+            }
 
             I32Const { .. } | I64Const { .. } | F32Const { .. } | F64Const { .. } => {
                 self.push(const_literal(op)?)
@@ -65,14 +76,71 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
             I32Mul | I64Mul | F32Mul | F64Mul => {
                 self.push(format!("{} * {}", params[0], params[1]))
             }
+            I32DivS | I64DivS => self.push(format_args!(
+                "{RUNTIME_NAMESPACE}::div_s({}, {})",
+                params[0], params[1]
+            )),
+            I32DivU | I64DivU => self.push(format_args!(
+                "{RUNTIME_NAMESPACE}::div_u({}, {})",
+                params[0], params[1]
+            )),
+            I32RemS | I64RemS => self.push(format_args!(
+                "{RUNTIME_NAMESPACE}::rem_s({}, {})",
+                params[0], params[1]
+            )),
+            I32RemU | I64RemU => self.push(format_args!(
+                "{RUNTIME_NAMESPACE}::rem_u({}, {})",
+                params[0], params[1]
+            )),
+            I32And | I64And => self.push(format_args!("{} & {}", params[0], params[1])),
+            I32Or | I64Or => self.push(format_args!("{} | {}", params[0], params[1])),
+            I32Xor | I64Xor => self.push(format_args!("{} ^ {}", params[0], params[1])),
+            I32Shl => self.push(format_args!("{} << ({} & 31)", params[0], params[1])),
+            I64Shl => self.push(format_args!("{} << ({} & 63)", params[0], params[1])),
+            I32ShrU => self.push(format_args!("{} >> ({} & 31)", params[0], params[1])),
+            I64ShrU => self.push(format_args!("{} >> ({} & 63)", params[0], params[1])),
+            I32ShrS => self.push(format_args!(
+                "std::bit_cast<i32>(std::bit_cast<int32_t>({}) >> ({} & 31))",
+                params[0], params[1]
+            )),
+            I64ShrS => self.push(format_args!(
+                "std::bit_cast<i64>(std::bit_cast<int64_t>({}) >> ({} & 63))",
+                params[0], params[1]
+            )),
+            I32Rotl | I64Rotl => self.push(format_args!(
+                "std::rotl({}, static_cast<int>({}))",
+                params[0], params[1]
+            )),
+            I32Rotr | I64Rotr => self.push(format_args!(
+                "std::rotr({}, static_cast<int>({}))",
+                params[0], params[1]
+            )),
+            I32Clz | I64Clz => self.visit_count("countl_zero", params[0]),
+            I32Ctz | I64Ctz => self.visit_count("countr_zero", params[0]),
+            I32Popcnt | I64Popcnt => self.visit_count("popcount", params[0]),
+            I32WrapI64 => self.push(format_args!("static_cast<i32>({})", params[0])),
+            I64ExtendI32U => self.push(format_args!("static_cast<i64>({})", params[0])),
+            I64ExtendI32S => self.push(format_args!(
+                "static_cast<i64>(std::bit_cast<int32_t>({}))",
+                params[0]
+            )),
+            I32Eqz | I64Eqz => self.push(format_args!("static_cast<i32>({} == 0)", params[0])),
+            I32LtS => self.visit_signed_compare("int32_t", "<", params),
+            I64LtS => self.visit_signed_compare("int64_t", "<", params),
+            I32GtS => self.visit_signed_compare("int32_t", ">", params),
+            I64GtS => self.visit_signed_compare("int64_t", ">", params),
+            I32LeS => self.visit_signed_compare("int32_t", "<=", params),
+            I64LeS => self.visit_signed_compare("int64_t", "<=", params),
+            I32GeS => self.visit_signed_compare("int32_t", ">=", params),
+            I64GeS => self.visit_signed_compare("int64_t", ">=", params),
+            I32Eq | I64Eq | F32Eq | F64Eq => self.visit_compare("==", params),
+            I32Ne | I64Ne | F32Ne | F64Ne => self.visit_compare("!=", params),
+            I32LtU | I64LtU | F32Lt | F64Lt => self.visit_compare("<", params),
+            I32GtU | I64GtU | F32Gt | F64Gt => self.visit_compare(">", params),
+            I32LeU | I64LeU | F32Le | F64Le => self.visit_compare("<=", params),
+            I32GeU | I64GeU | F32Ge | F64Ge => self.visit_compare(">=", params),
             F32Div | F64Div => self.push(format!("{} / {}", params[0], params[1])),
             F32Neg | F64Neg => self.push(format!("-{}", params[0])),
-            F32Eq | F64Eq => self.push(format!("static_cast<i32>({} == {})", params[0], params[1])),
-            F32Ne | F64Ne => self.push(format!("static_cast<i32>({} != {})", params[0], params[1])),
-            F32Lt | F64Lt => self.push(format!("static_cast<i32>({} < {})", params[0], params[1])),
-            F32Gt | F64Gt => self.push(format!("static_cast<i32>({} > {})", params[0], params[1])),
-            F32Le | F64Le => self.push(format!("static_cast<i32>({} <= {})", params[0], params[1])),
-            F32Ge | F64Ge => self.push(format!("static_cast<i32>({} >= {})", params[0], params[1])),
             F32Abs | F64Abs => self.push(format!("std::abs({})", params[0])),
             F32Ceil | F64Ceil => self.push(format!("{RUNTIME_NAMESPACE}::ceil({})", params[0])),
             F32Copysign | F64Copysign => {
@@ -148,7 +216,18 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
                 "{RUNTIME_NAMESPACE}::trunc_sat<i64>({})",
                 params[0]
             )),
-            Drop => Ok(()),
+            Nop | Drop => Ok(()),
+            Select => self.push(format_args!(
+                "{} ? {} : {}",
+                params[2], params[0], params[1]
+            )),
+            Unreachable => {
+                writeln!(self.out, "{RUNTIME_NAMESPACE}::trap(\"unreachable\");")?;
+                self.reachable = false;
+                Ok(())
+            }
+            Return => self.visit_return(&params),
+            Call { function_index } => self.visit_call(*function_index, params),
             Block { blockty } => self.visit_block(*blockty, params),
             Br { relative_depth } => self.visit_br(*relative_depth, params),
             End => self.visit_end(params, frame),
@@ -199,6 +278,42 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
         }
     }
 
+    fn visit_count(&mut self, op: &str, value: Operand) -> Result<()> {
+        let result = *self.pending.last().expect("count result type");
+        self.push(format_args!("static_cast<{result}>(std::{op}({value}))"))
+    }
+
+    fn visit_compare(&mut self, op: &str, params: Params) -> Result<()> {
+        self.push(format_args!(
+            "static_cast<i32>({} {op} {})",
+            params[0], params[1]
+        ))
+    }
+
+    fn visit_signed_compare(&mut self, ty: &str, op: &str, params: Params) -> Result<()> {
+        self.push(format_args!(
+            "static_cast<i32>(std::bit_cast<{ty}>({}) {op} std::bit_cast<{ty}>({}))",
+            params[0], params[1]
+        ))
+    }
+
+    fn visit_call(&mut self, function_index: u32, params: Params) -> Result<()> {
+        // TODO: support calls to imported functions
+        if function_index < self.module.num_func_imports {
+            bail!("unimplemented call to imported function");
+        }
+        let name = self.module.func_names.safe_cc_name(function_index);
+        let args = params.iter().format(", ");
+        match self.pending.as_slice() {
+            [] => {
+                writeln!(self.out, "this->{name}({args});")?;
+                Ok(())
+            }
+            [_] => self.push(format_args!("this->{name}({args})")),
+            _ => bail!("unimplemented multi-value"),
+        }
+    }
+
     fn visit_load(&mut self, ty: &str, memarg: &MemArg, params: Params) -> Result<()> {
         let memory = self.module.memory_names.safe_cc_name(memarg.memory);
         let result = *self.pending.last().expect("load result type");
@@ -218,7 +333,7 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
     }
 
     fn visit_block(&mut self, blockty: BlockType, params: Params) -> Result<()> {
-        self.cross_frame(&params);
+        self.restore_params(&params);
 
         // Declare result before entering the block
         let result = match blockty {
@@ -248,15 +363,13 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
             .checked_sub(1 + relative_depth as usize)
             .expect("valid branch depth");
 
-        let target = self.frames[target_index].clone();
-
         // Frame 0 is the implicit function frame, so branching to it is
         // equivalent to an early return.
         if target_index == 0 {
-            // wait until we implement `visit_return` to reuse the logic
-            bail!("unimplemented early return from function frame");
+            return self.visit_return(&params);
         }
 
+        let target = self.frames[target_index].clone();
         match target.kind {
             FrameKind::Block => {}
             kind => bail!("unimplemented branch to {kind:?} frame"),
@@ -286,7 +399,7 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
 
     fn end_function(&mut self, params: Params, frame: Frame) -> Result<()> {
         self.stack.truncate(frame.height);
-        self.cross_frame(&params);
+        self.restore_params(&params);
         self.frames.pop();
         Ok(())
     }
@@ -363,7 +476,7 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
         Ok(())
     }
 
-    fn cross_frame(&mut self, params: &[Operand]) {
+    fn restore_params(&mut self, params: &[Operand]) {
         assert_eq!(params.len(), self.pending.len());
 
         // Restore params that were automatically popped
@@ -441,14 +554,25 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
         Ok(())
     }
 
+    fn visit_return(&mut self, params: &[Operand]) -> Result<()> {
+        self.reachable = false;
+        Self::print_return(self.out, params)
+    }
+
+    fn print_return(out: &mut impl Write, params: &[Operand]) -> Result<()> {
+        match params {
+            [] => writeln!(out, "return;")?,
+            [param] => writeln!(out, "return {param};")?,
+            params => writeln!(out, "return {{{}}};", params.iter().format(", "))?,
+        }
+        Ok(())
+    }
+
     // public method to be called when function is over
     pub(crate) fn finish(&mut self) -> Result<()> {
-        // Function end
         debug_assert!(self.pending.is_empty());
-        match self.stack.as_slice() {
-            [] => {} // no need to do anything at the end of the function
-            [param] => writeln!(self.out, "return {};", param)?,
-            params => writeln!(self.out, "return {{{}}};", params.iter().format(", "))?,
+        if !self.stack.is_empty() {
+            Self::print_return(self.out, &self.stack)?;
         }
         Ok(())
     }
