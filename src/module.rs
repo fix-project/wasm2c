@@ -165,6 +165,7 @@ pub struct Module<'a> {
     data: Vec<Data<'a>>,
     elements: Vec<Element<'a>>,
     exports: Vec<Export<'a>>,
+    start_function: Option<u32>,
 
     pub(crate) num_func_imports: u32,
     num_global_imports: u32,
@@ -195,6 +196,7 @@ impl<'a> Module<'a> {
             data: Vec::new(),
             elements: Vec::new(),
             exports: Vec::new(),
+            start_function: None,
             num_func_imports: 0,
             num_global_imports: 0,
             memory_mode,
@@ -230,6 +232,7 @@ impl<'a> Module<'a> {
                 Payload::ExportSection(reader) => {
                     module.exports = reader.into_iter().collect::<Result<_, _>>()?
                 }
+                Payload::StartSection { func, .. } => module.start_function = Some(func),
                 Payload::ImportSection(reader) => module.read_imports(reader)?,
                 Payload::CustomSection(reader) => module.read_custom(reader)?,
                 _ => {}
@@ -507,7 +510,7 @@ impl<'a> Module<'a> {
     }
 
     fn has_constructor(&self) -> bool {
-        !self.data.is_empty() || !self.elements.is_empty()
+        !self.data.is_empty() || !self.elements.is_empty() || self.start_function.is_some()
     }
 
     fn print_elements(
@@ -601,6 +604,20 @@ impl<'a> Module<'a> {
             output.dedent();
             writeln!(output, "}};")?;
             writeln!(output, "{memory}.init({offset}, data{i});")?;
+        }
+        if let Some(start_function) = self.start_function {
+            if start_function < self.num_func_imports {
+                bail!("unimplemented call to imported start function");
+            }
+            let name = self.func_names.safe_cc_name(start_function);
+            if self.memory_mode == MemoryMode::Bounds {
+                writeln!(output, "{name}();")?;
+            } else {
+                writeln!(
+                    output,
+                    "{RUNTIME_NAMESPACE}::wrap_export(this, &{class_name}::{name});"
+                )?;
+            }
         }
         output.dedent();
         writeln!(output, "}}")?;

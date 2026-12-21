@@ -1,13 +1,14 @@
 use crate::module::{NAMESPACE, RUNTIME_NAMESPACE};
 use crate::{MemoryMode, OutputSpec, indent::IndentWriter, mangle::mangle, wasm2c};
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use indoc::writedoc;
 use itertools::Itertools;
-use std::{fmt::Display, io::Write};
+use std::{collections::HashMap, fmt::Display, io::Write};
 use wasmparser::{Validator, WasmFeatures};
 use wast::core::{NanPattern, WastArgCore, WastRetCore};
 use wast::lexer::Lexer;
 use wast::parser::{self, ParseBuffer};
+use wast::token::Id;
 use wast::{Wast, WastArg, WastDirective, WastExecute, WastInvoke, WastRet};
 
 // Convert wast script to C. Returns number of directives/commands.
@@ -27,7 +28,7 @@ pub fn wast2c<U: Write>(
     let wast = parser::parse::<Wast>(&buffer)?;
     let num_directives = wast.directives.len();
     let mut module_output = OutputSpec::Unified(hh);
-    let mut last_module_instance_name = None;
+    let mut module_instances = ModuleInstances::default();
 
     // write preamble
     print_includes(cc)?;
@@ -94,26 +95,27 @@ pub fn wast2c<U: Write>(
 
     // loop through every directive/command in the Wast script.
     // right now we only support "module" and "assert_return" comamnds
-    for directive in wast.directives {
+    for (index, directive) in wast.directives.into_iter().enumerate() {
         let line_no = directive.span().linecol_in(text).0;
         match directive {
             WastDirective::Module(mut module) => {
-                let name = format!("line{}", line_no);
-                let instance_name = format!("instance_{name}");
+                let name = format!("module{index}");
                 let class_name = wasm2c(&name, &module.encode()?, &mut module_output, memory_mode)?;
-                writeln!(cc, "{class_name} {instance_name}{{}};")?; // TODO: provide imports
+                writeln!(cc, "{class_name} instance{index}{{}};")?; // TODO: provide imports
                 writeln!(cc, "g_success_count++;")?;
-                last_module_instance_name = Some(instance_name);
+                module_instances.last_module = Some(index);
+                if let Some(id) = module.name() {
+                    module_instances.names.insert(id, index);
+                }
             }
-            WastDirective::AssertReturn {
-                exec,
-                results,
-                span,
-            } => {
-                let Some(call) = call_expr(&exec, last_module_instance_name.as_deref()) else {
-                    continue;
-                };
-                let line_no = span.linecol_in(text).0;
+            WastDirective::Invoke(invoke) => {
+                let call = module_instances.call_expr(invoke.module, invoke.name, &invoke.args)?;
+                writeln!(cc, "{call};")?;
+                writeln!(cc, "g_success_count++;")?;
+            }
+            WastDirective::AssertReturn { exec, results, .. } => {
+                let call =
+                    module_instances.exec_expr(exec, index, &mut module_output, memory_mode)?;
 
                 writeln!(cc, "{{")?;
                 cc.indent();
@@ -154,11 +156,9 @@ pub fn wast2c<U: Write>(
                 cc.dedent();
                 writeln!(cc, "}}")?;
             }
-            WastDirective::AssertTrap { exec, span, .. } => {
-                let Some(call) = call_expr(&exec, last_module_instance_name.as_deref()) else {
-                    continue;
-                };
-                let line_no = span.linecol_in(text).0;
+            WastDirective::AssertTrap { exec, .. } => {
+                let call =
+                    module_instances.exec_expr(exec, index, &mut module_output, memory_mode)?;
 
                 // passes if the call traps
                 writedoc!(
@@ -256,27 +256,52 @@ fn parses(bytes: &[u8]) -> bool {
     wasm_tools::parse_binary_wasm(parser, bytes, false).is_ok()
 }
 
-fn call_expr(exec: &WastExecute<'_>, instance: Option<&str>) -> Option<String> {
-    let (name, args) = match exec {
-        WastExecute::Invoke(WastInvoke {
-            module: None,
-            name,
-            args,
-            ..
-        }) => (*name, args.as_slice()),
-        WastExecute::Get {
-            module: None,
-            global,
-            ..
-        } => (*global, &[][..]),
-        _ => return None,
-    };
-    let instance = instance.expect("previous module");
-    Some(format!(
-        "{instance}.{}({})",
-        mangle(name),
-        args.iter().map(arg_value).format(", ")
-    ))
+#[derive(Default)]
+struct ModuleInstances<'a> {
+    last_module: Option<usize>,
+    names: HashMap<Id<'a>, usize>,
+}
+
+impl ModuleInstances<'_> {
+    fn call_expr(
+        &self,
+        module: Option<Id<'_>>,
+        name: &str,
+        args: &[WastArg<'_>],
+    ) -> Result<String> {
+        let index = match module {
+            Some(id) => *self
+                .names
+                .get(&id)
+                .with_context(|| format!("unknown module ${}", id.name()))?,
+            None => self.last_module.context("no previous module")?,
+        };
+        Ok(format!(
+            "instance{index}.{}({})",
+            mangle(name),
+            args.iter().map(arg_value).format(", ")
+        ))
+    }
+
+    fn exec_expr(
+        &self,
+        exec: WastExecute<'_>,
+        index: usize,
+        output: &mut OutputSpec<impl Write>,
+        memory_mode: MemoryMode,
+    ) -> Result<String> {
+        match exec {
+            WastExecute::Invoke(WastInvoke {
+                module, name, args, ..
+            }) => self.call_expr(module, name, &args),
+            WastExecute::Get { module, global, .. } => self.call_expr(module, global, &[]),
+            WastExecute::Wat(mut module) => {
+                let name = format!("module{index}");
+                let class_name = wasm2c(&name, &module.encode()?, output, memory_mode)?;
+                Ok(format!("static_cast<void>({class_name}{{}})"))
+            }
+        }
+    }
 }
 
 fn arg_value(arg: &WastArg<'_>) -> impl Display {
