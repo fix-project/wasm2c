@@ -182,6 +182,9 @@ public:
   table( const table& ) = delete;
   table& operator=( const table& ) = delete;
 
+  uint32_t size() const { return static_cast<uint32_t>( elements_.size() ); }
+
+  void check_init( uint32_t offset, size_t size ) const;
   void init( uint32_t offset, void* instance, std::span<const function> functions );
 
   template<typename R, typename... Params>
@@ -230,6 +233,7 @@ public:
   void store( uint32_t address, uint64_t offset, T value )
   { std::memcpy( data_ + checked( address, offset, sizeof( T ) ), &value, sizeof( T ) ); }
 
+  void check_init( uint32_t offset, size_t size ) const;
   // copies data segment into memory
   void init( uint32_t offset, std::span<const uint8_t> data );
 
