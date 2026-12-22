@@ -18,7 +18,7 @@ br_if.wast: 118/118 tests passed.
 br_table.wast: 168/168 tests passed.
 break-drop.wast: 4/4 tests passed.
 call.wast error: failed to run C++ source code.
-call_indirect.wast error: failed to run C++ source code.
+call_indirect.wast: 150/152 tests passed.
 comments.wast: 4/4 tests passed.
 const.wast: 766/766 tests passed.
 conversions.wast: 435/435 tests passed.
@@ -26,40 +26,40 @@ custom.wast: 10/10 tests passed.
 data.wast error: duplicate data identifier at byte offset 385.
 elem.wast error: duplicate elem identifier at byte offset 375.
 endianness.wast: 69/69 tests passed.
-exports.wast error: failed to run C++ source code.
+exports.wast: 82/82 tests passed.
 f32.wast: 2512/2512 tests passed.
 f32_bitwise.wast: 364/364 tests passed.
 f32_cmp.wast: 2407/2407 tests passed.
 f64.wast: 2512/2512 tests passed.
 f64_bitwise.wast: 364/364 tests passed.
 f64_cmp.wast: 2407/2407 tests passed.
-fac.wast error: failed to run C++ source code.
+fac.wast: 6/7 tests passed.
 float_exprs.wast: 900/900 tests passed.
 float_literals.wast: 161/161 tests passed.
 float_memory.wast: 90/90 tests passed.
 float_misc.wast: 441/441 tests passed.
-forward.wast error: failed to run C++ source code.
-func.wast error: failed to run C++ source code.
+forward.wast: 5/5 tests passed.
+func.wast: 123/123 tests passed.
 func_ptrs.wast error: unimplemented call to imported function.
 globals.wast: 76/78 tests passed.
-i32.wast error: failed to run C++ source code.
-i64.wast error: failed to run C++ source code.
+i32.wast: 444/444 tests passed.
+i64.wast: 390/390 tests passed.
 if.wast: 151/151 tests passed.
 imports.wast error: unsupported: export of func import.
 inline-module.wast: 1/1 tests passed.
 int_exprs.wast: 108/108 tests passed.
 int_literals.wast: 51/51 tests passed.
-labels.wast error: failed to run C++ source code.
+labels.wast: 29/29 tests passed.
 left-to-right.wast: 96/96 tests passed.
 linking.wast error: unsupported: export of func import.
 load.wast: 97/97 tests passed.
 local_get.wast: 36/36 tests passed.
 local_set.wast: 53/53 tests passed.
 local_tee.wast: 97/97 tests passed.
-loop.wast error: failed to run C++ source code.
+loop.wast: 81/81 tests passed.
 memory.wast: 71/71 tests passed.
 memory_grow.wast: 94/94 tests passed.
-memory_redundancy.wast error: failed to run C++ source code.
+memory_redundancy.wast: 8/8 tests passed.
 memory_size.wast: 42/42 tests passed.
 memory_trap.wast: 173/173 tests passed.
 names.wast error: unimplemented call to imported function.

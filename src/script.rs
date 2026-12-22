@@ -1,5 +1,5 @@
 use crate::module::{NAMESPACE, RUNTIME_NAMESPACE};
-use crate::{MemoryMode, OutputSpec, indent::IndentWriter, mangle::mangle, wasm2c};
+use crate::{MemoryMode, OutputSpec, ccname::CCName, indent::IndentWriter, wasm2c};
 use anyhow::{Context, Result, bail};
 use indoc::writedoc;
 use itertools::Itertools;
@@ -278,7 +278,7 @@ impl ModuleInstances<'_> {
         };
         Ok(format!(
             "instance{index}.{}({})",
-            mangle(name),
+            CCName::Export(name),
             args.iter().map(arg_value).format(", ")
         ))
     }
