@@ -55,7 +55,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, ubuntu-26.04-arm, macos-15, macos-15-intel]
+        os: [ubuntu-26.04, ubuntu-26.04-arm, macos-26, macos-26-intel]
     runs-on: ${{ matrix.os }}
     env:
       RUSTFLAGS: -Dwarnings

@@ -1,7 +1,7 @@
 use anyhow::{Result, anyhow, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser};
 use clio::Output;
-use std::{collections::HashMap, ffi::OsStr, path::PathBuf};
+use std::{collections::HashMap, ffi::OsStr, io::BufWriter, path::PathBuf};
 use wasm_tools::InputArg;
 use wasm2c::{MemoryMode, OutputSpec, wasm2c};
 
@@ -33,8 +33,8 @@ fn main() -> Result<()> {
     let args = Args::from_arg_matches(&matches)?;
 
     let mut output = match args.dest_files.as_slice() {
-        [] => OutputSpec::Unified(clio::Output::std()),
-        [out] => OutputSpec::Unified(out.to_owned()),
+        [] => OutputSpec::Unified(BufWriter::new(Output::std())),
+        [out] => OutputSpec::Unified(BufWriter::new(out.to_owned())),
         [hh, cc] => OutputSpec::Split {
             hh_include: hh
                 .path()
@@ -42,8 +42,8 @@ fn main() -> Result<()> {
                 .and_then(OsStr::to_str)
                 .ok_or(anyhow!("invalid filename: {}", hh.path()))?
                 .to_string(),
-            hh: hh.to_owned(),
-            cc: cc.to_owned(),
+            hh: BufWriter::new(hh.to_owned()),
+            cc: BufWriter::new(cc.to_owned()),
         },
         _ => unimplemented!("unexpected argument count from clap"),
     };
@@ -77,5 +77,6 @@ fn main() -> Result<()> {
         args.memory_mode,
         &import_headers,
     )?;
+    output.flush()?;
     Ok(())
 }

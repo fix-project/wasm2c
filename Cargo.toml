@@ -4,16 +4,15 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-anyhow = "1.0.104"
-clap = { version = "4.6.7", features = ["derive"] }
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
 clio = { version = "0.3.5", features = ["clap-parse"] }
-convert_case = "0.12.0"
-indoc = "2.0.8"
-itertools = "0.15.0"
-smallvec = "1.16.3"
-wasm-tools = "1.262.0"
-wasmparser = "0.262.0"
-wast = "262.0.0"
+indoc = "2.0.9"
+itertools = "0.16.0"
+smallvec = "1.16.7"
+wasm-tools = { version = "1.264.0", default-features = false }
+wasmparser = "0.264.0"
+wast = "264.0.0"
 
 [workspace]
 members = ["wast2c-jit"]

@@ -8,7 +8,7 @@ pub use module::wasm2c;
 pub use script::wast2c;
 
 use anyhow::Result;
-use std::io::Write;
+use std::io::{self, Write};
 
 pub enum OutputSpec<T: Write> {
     Unified(T),
@@ -26,6 +26,13 @@ impl<T: Write> OutputSpec<T> {
         match self {
             OutputSpec::Unified(cc) | OutputSpec::Split { cc, .. } => cc,
         }
+    }
+
+    pub fn flush(&mut self) -> io::Result<()> {
+        if let Self::Split { hh, .. } = self {
+            hh.flush()?;
+        }
+        self.body().flush()
     }
 }
 

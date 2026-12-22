@@ -9,7 +9,7 @@ use std::{
     io::Write,
 };
 use wasmparser::{
-    BlockType, BrTable, Frame, FrameKind, FuncValidator, MemArg, Operator, ValType,
+    BlockType, BrTable, Frame, FrameKind, FuncValidator, MemArg, MemArgTarget, Operator, ValType,
     WasmModuleResources,
 };
 
@@ -59,15 +59,11 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
     fn do_operator(&mut self, op: &Operator, params: Params, frame: Frame) -> Result<()> {
         use Operator::*;
         match op {
-            LocalGet { local_index } => self.push(CCName::Local(
-                *local_index,
-                self.module.local_names.get(self.func_index, *local_index),
-            )),
+            LocalGet { local_index } => {
+                self.push(self.module.local_name(self.func_index, *local_index))
+            }
             LocalSet { local_index } | LocalTee { local_index } => {
-                let name = CCName::Local(
-                    *local_index,
-                    self.module.local_names.get(self.func_index, *local_index),
-                );
+                let name = self.module.local_name(self.func_index, *local_index);
                 writeln!(self.out, "{name} = {};", params[0])?;
                 if matches!(op, LocalTee { .. }) {
                     self.restore_params(&params);
@@ -252,10 +248,7 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
             BrIf { relative_depth } => self.visit_br_if(*relative_depth, params),
             BrTable { targets } => self.visit_br_table(targets, params),
             End => self.visit_end(params, frame),
-            GlobalGet { global_index } => self.push(CCName::Global(
-                *global_index,
-                self.module.global_names.get(*global_index),
-            )),
+            GlobalGet { global_index } => self.push(self.module.global_name(*global_index)),
             GlobalSet { global_index } => self.visit_global_set(*global_index, params),
 
             I32Load { memarg } => self.visit_load("i32", memarg, params),
@@ -288,11 +281,11 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
             }
             I64Store32 { memarg } => self.visit_store("uint32_t", memarg, params),
             MemorySize { mem } => {
-                let memory = CCName::Memory(*mem, self.module.memory_names.get(*mem));
+                let memory = self.module.memory_name(*mem);
                 self.push(format!("{memory}.pages()"))
             }
             MemoryGrow { mem } => {
-                let memory = CCName::Memory(*mem, self.module.memory_names.get(*mem));
+                let memory = self.module.memory_name(*mem);
                 self.push(format!("{memory}.grow({})", params[0]))
             }
 
@@ -320,7 +313,7 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
     }
 
     fn visit_call(&mut self, function_index: u32, params: Params) -> Result<()> {
-        let name = CCName::Func(function_index, self.module.func_names.get(function_index));
+        let name = self.module.func_name(function_index);
         let args = params.iter().format(", ");
         match self.pending.as_slice() {
             [] => {
@@ -333,7 +326,7 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
     }
 
     fn visit_call_indirect(&mut self, table_index: u32, mut params: Params) -> Result<()> {
-        let table = CCName::Table(table_index, self.module.table_names.get(table_index));
+        let table = self.module.table_name(table_index);
         // move the table slot index from last argument to first
         params.rotate_right(1);
         let args = params.iter().format(", ");
@@ -347,15 +340,24 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
         }
     }
 
+    fn memory(&self, memarg: &MemArg) -> Result<CCName<'w>> {
+        let MemArgTarget::Memory(index) = memarg.target else {
+            bail!("unimplemented: memory access to GC arrays");
+        };
+        Ok(self.module.memory_name(index))
+    }
+
     fn visit_load(&mut self, ty: &str, memarg: &MemArg, params: Params) -> Result<()> {
-        let memory = CCName::Memory(memarg.memory, self.module.memory_names.get(memarg.memory));
+        let memory = self.memory(memarg)?;
         let result = *self.pending.last().expect("load result type");
-        let load = format!("{memory}.load<{ty}>({}, {})", params[0], memarg.offset);
-        self.push(format!("static_cast<{result}>({load})"))
+        self.push(format_args!(
+            "static_cast<{result}>({memory}.load<{ty}>({}, {}))",
+            params[0], memarg.offset
+        ))
     }
 
     fn visit_store(&mut self, ty: &str, memarg: &MemArg, params: Params) -> Result<()> {
-        let memory = CCName::Memory(memarg.memory, self.module.memory_names.get(memarg.memory));
+        let memory = self.memory(memarg)?;
         let (address, value) = (params[0], params[1]);
         let offset = memarg.offset;
         writeln!(
@@ -519,7 +521,7 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
     }
 
     fn visit_global_set(&mut self, global_index: u32, params: Params) -> Result<()> {
-        let name = CCName::Global(global_index, self.module.global_names.get(global_index));
+        let name = self.module.global_name(global_index);
         writeln!(self.out, "{name} = {};", params[0])?;
         Ok(())
     }

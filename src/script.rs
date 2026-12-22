@@ -1,13 +1,14 @@
 use crate::module::{
-    Module, NAMESPACE, RUNTIME_NAMESPACE, check_header_name, print_header_includes, print_typedefs,
+    FEATURES, Module, NAMESPACE, RUNTIME_NAMESPACE, check_header_name, print_header_includes,
+    print_type_aliases,
 };
 use crate::{MemoryMode, OutputSpec, ccname::CCName, indent::IndentWriter};
 use anyhow::{Context, Result, bail};
 use indoc::writedoc;
 use itertools::Itertools;
 use std::{collections::HashMap, fmt::Display, io::Write};
+use wasmparser::Validator;
 use wasmparser::types::{EntityType, Types, TypesRef};
-use wasmparser::{Validator, WasmFeatures};
 use wast::core::{NanPattern, WastArgCore, WastRetCore};
 use wast::lexer::Lexer;
 use wast::parser::{self, ParseBuffer};
@@ -33,64 +34,13 @@ pub fn wast2c<U: Write>(
     let num_directives = wast.directives.len();
 
     print_header_includes(hh, memory_mode)?;
-    print_typedefs(hh)?;
+    print_type_aliases(hh)?;
 
-    // write preamble
+    // write assertion helpers shared by every generated script in preamble
     print_includes(cc)?;
-    writedoc!(
-        cc,
-        "#include \"{hh_include}\"
-
-         unsigned int g_success_count;
-
-         void assert_true(bool cond, int line_no) {{
-           if (cond) {{
-             g_success_count++;
-           }} else {{
-             std::println(stderr, \"error, failed assertion on {{}}\", line_no);
-           }}
-         }}
-
-         // custom C++ types for canonical and arithmetic NaNs
-         template<std::floating_point F> struct canonical_nan {{}};
-         template<std::floating_point F> struct arithmetic_nan {{}};
-
-         // bits with the sign cleared
-         uint32_t abs_bits(float x) {{ return std::bit_cast<uint32_t>(x) & 0x7fffffff; }}
-         uint64_t abs_bits(double x) {{ return std::bit_cast<uint64_t>(x) & 0x7fffffffffffffff; }}
-
-         // canonical NaN bits (sign = 0)
-         // 0 11...1 100...0
-         uint32_t canonical_bits(float) {{ return 0x7fc00000; }}
-         uint64_t canonical_bits(double) {{ return 0x7ff8000000000000; }}
-
-         // canonical NaN
-         // ? 11111111 10000000000000000000000
-         template<std::floating_point F>
-         bool operator==(canonical_nan<F>, F x) {{
-           return abs_bits(x) == canonical_bits(x);
-         }}
-
-         // arithmetic NaN
-         // ? 11111111 1??????????????????????
-         template<std::floating_point F>
-         bool operator==(arithmetic_nan<F>, F x) {{
-           auto q = canonical_bits(x);
-           return (abs_bits(x) & q) == q;
-         }}
-
-         void assert_eq(auto x, auto y, int line_no) {{ assert_true(x == y, line_no); }}
-
-         void assert_eq(float x, float y, int line_no) {{
-           assert_true(std::bit_cast<uint32_t>(x) == std::bit_cast<uint32_t>(y), line_no);
-         }}
-
-         void assert_eq(double x, double y, int line_no) {{
-           assert_true(std::bit_cast<uint64_t>(x) == std::bit_cast<uint64_t>(y), line_no);
-         }}
-
-         extern \"C\" unsigned int run(void) {{\n"
-    )?;
+    writeln!(cc, "#include \"{hh_include}\"\n")?;
+    cc.write_all(include_bytes!("script/preamble.cc"))?;
+    writeln!(cc, "\nextern \"C\" unsigned int run(void) {{")?;
 
     let mut cc = IndentWriter::new(cc);
     cc.indent();
@@ -101,8 +51,13 @@ pub fn wast2c<U: Write>(
 
     // loop through every directive/command in the Wast script.
     // right now we only support "module" and "assert_return" comamnds
+    let mut previous_offset = 0;
+    let mut line_no = 0;
     for (index, directive) in wast.directives.into_iter().enumerate() {
-        let line_no = directive.span().linecol_in(text).0;
+        let offset = directive.span().offset();
+        line_no += text[previous_offset..offset].matches('\n').count();
+        previous_offset = offset;
+
         match directive {
             WastDirective::Module(mut module) => {
                 let (instance, constructor) = script
@@ -235,7 +190,7 @@ pub fn wast2c<U: Write>(
                     Ok(bytes) if !parses(&bytes) => false,
 
                     // invalid = whether validation fails
-                    Ok(bytes) => Validator::new_with_features(WasmFeatures::WASM1)
+                    Ok(bytes) => Validator::new_with_features(FEATURES)
                         .validate_all(&bytes)
                         .is_err(),
                 };
@@ -268,10 +223,10 @@ pub fn wast2c<U: Write>(
     Ok(num_directives)
 }
 
-// whether a binary module parses using WASM 1.0 features
+// whether a binary module parses with the supported features
 fn parses(bytes: &[u8]) -> bool {
     let mut parser = wasmparser::Parser::new(0);
-    parser.set_features(WasmFeatures::WASM1);
+    parser.set_features(FEATURES);
 
     // Re: parse_custom = false
     // the spec grammar gives custom section contents as byte*,
@@ -304,12 +259,12 @@ struct Instance {
     name: String,
     class: String,
     exports: HashMap<String, EntityType>,
+    types: Types,
 }
 
 struct Script<'a, W: Write> {
     output: OutputSpec<W>,
     memory_mode: MemoryMode,
-    validator: Validator,
     last_module: Option<usize>,
     names: HashMap<Id<'a>, usize>,
     instances: Vec<Instance>,
@@ -321,7 +276,6 @@ impl<'a, W: Write> Script<'a, W> {
         Self {
             output: OutputSpec::Unified(hh),
             memory_mode,
-            validator: Validator::new(),
             last_module: None,
             names: HashMap::new(),
             instances: Vec::new(),
@@ -330,9 +284,9 @@ impl<'a, W: Write> Script<'a, W> {
     }
 
     fn register_spectest(&mut self, cc: &mut impl Write) -> Result<()> {
-        let buffer = ParseBuffer::new(include_str!("spectest.wat"))?;
+        let buffer = ParseBuffer::new(include_str!("script/spectest.wat"))?;
         let wasm = parser::parse::<Wat>(&buffer)?.encode()?;
-        let (module, types) = Module::parse(&wasm, self.memory_mode, &mut self.validator)?;
+        let (module, types) = Module::parse(&wasm, self.memory_mode)?;
         let class = module.print("spectest", &mut self.output)?;
         writeln!(cc, "{class} spectest;")?;
 
@@ -341,6 +295,7 @@ impl<'a, W: Write> Script<'a, W> {
             name: "spectest".to_string(),
             class,
             exports: exports(&types),
+            types,
         });
         Ok(())
     }
@@ -366,7 +321,7 @@ impl<'a, W: Write> Script<'a, W> {
         index: usize,
         cc: &mut impl Write,
     ) -> Result<Option<(Instance, String)>> {
-        let (mut module, types) = Module::parse(wasm, self.memory_mode, &mut self.validator)?;
+        let (mut module, types) = Module::parse(wasm, self.memory_mode)?;
         if module.import_modules.iter().any(|m| m.name == "spectest")
             && !self.registered.contains_key("spectest")
         {
@@ -389,6 +344,7 @@ impl<'a, W: Write> Script<'a, W> {
             name: format!("instance{index}"),
             class,
             exports: exports(&types),
+            types,
         };
         Ok(Some((instance, constructor)))
     }
@@ -401,8 +357,7 @@ impl<'a, W: Write> Script<'a, W> {
             .all(|(module, field, import)| {
                 self.registered
                     .get(module)
-                    .and_then(|&i| self.instances[i].exports.get(field))
-                    .is_some_and(|&export| matches(import, export))
+                    .is_some_and(|&i| self.instances[i].matches(field, types, import))
             })
     }
 
@@ -463,16 +418,25 @@ fn exports(types: &Types) -> HashMap<String, EntityType> {
         .collect()
 }
 
-fn matches(import: EntityType, export: EntityType) -> bool {
-    match (import, export) {
-        (EntityType::Table(import), EntityType::Table(export)) => {
-            import.element_type == export.element_type
-                && maximum_fits(import.maximum, export.maximum)
+impl Instance {
+    fn matches(&self, field: &str, types: TypesRef<'_>, import: EntityType) -> bool {
+        let Some(&export) = self.exports.get(field) else {
+            return false;
+        };
+        match (import, export) {
+            // wasmparser doesn't always deduplicate equivalent function types across modules
+            (EntityType::Func(import), EntityType::Func(export)) => {
+                types[import] == self.types[export]
+            }
+            (EntityType::Table(import), EntityType::Table(export)) => {
+                import.element_type == export.element_type
+                    && maximum_fits(import.maximum, export.maximum)
+            }
+            (EntityType::Memory(import), EntityType::Memory(export)) => {
+                maximum_fits(import.maximum, export.maximum)
+            }
+            _ => import == export,
         }
-        (EntityType::Memory(import), EntityType::Memory(export)) => {
-            maximum_fits(import.maximum, export.maximum)
-        }
-        _ => import == export,
     }
 }
 

@@ -14,7 +14,7 @@ void trap( const char* reason )
 
 stack_exhaustion::~stack_exhaustion() = default;
 
-uint32_t& stack_frame::budget()
+uint32_t& stack_frame::budget() noexcept
 {
   static thread_local uint32_t remaining_stack = 1024 * frame_cost;
   return remaining_stack;
