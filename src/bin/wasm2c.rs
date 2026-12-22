@@ -1,7 +1,7 @@
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser};
 use clio::Output;
-use std::{ffi::OsStr, path::PathBuf};
+use std::{collections::HashMap, ffi::OsStr, path::PathBuf};
 use wasm_tools::InputArg;
 use wasm2c::{MemoryMode, OutputSpec, wasm2c};
 
@@ -13,11 +13,19 @@ struct Args {
     #[arg(num_args = 0..=2)]
     dest_files: Vec<Output>,
 
+    #[arg(long, value_enum)]
+    memory_mode: MemoryMode,
+
     #[arg(short, long)]
     name: Option<String>,
 
-    #[arg(long, value_enum)]
-    memory_mode: MemoryMode,
+    #[arg(
+        long = "import-header",
+        value_name = "MODULE=HEADER",
+        num_args = 1..,
+        help = "Override MODULE.hh for one or more imports. Place this option after the filenames"
+    )]
+    import_headers: Vec<String>,
 }
 
 fn main() -> Result<()> {
@@ -43,7 +51,7 @@ fn main() -> Result<()> {
     let name = args.name.as_deref().unwrap_or_else(|| {
         match matches
             .get_one("input")
-            .and_then(|x: &PathBuf| x.file_prefix().and_then(OsStr::to_str))
+            .and_then(|x: &PathBuf| x.file_stem().and_then(OsStr::to_str))
         {
             None => "module",
             Some("-") => "stdin",
@@ -51,11 +59,23 @@ fn main() -> Result<()> {
         }
     });
 
+    let mut import_headers = HashMap::new();
+    for mapping in &args.import_headers {
+        let (module, header) = mapping
+            .rsplit_once('=')
+            .ok_or_else(|| anyhow!("expected --import-header MODULE=HEADER, got {mapping}"))?;
+        ensure!(
+            import_headers.insert(module, header).is_none(),
+            "duplicate --import-header for {module:?}"
+        );
+    }
+
     wasm2c(
         name,
         &args.src.get_binary_wasm(None)?,
         &mut output,
         args.memory_mode,
+        &import_headers,
     )?;
     Ok(())
 }

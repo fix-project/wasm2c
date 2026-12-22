@@ -17,6 +17,27 @@ Compile the generated C++ with `-Isrc/runtime` and link `wasm-rt-impl.cc`. Guard
 
 To customize the runtime, keep the declarations in `wasm-rt.hh` and link your own implementation of the functions in `wasm-rt-impl.cc`. The header defines the templates that depend on the generated module's types, including loads, stores, and indirect calls.
 
+## Imports
+
+Imports need no extra flags. By default, an import from `"foo"` generates
+`#include "foo.hh"` and expects the class `w2c::module_foo`. If the headers
+have different names, put `--import-header` after the filenames and list
+one or more `MODULE=HEADER` pairs.
+
+```sh
+wasm2c app.wasm app.hh app.cc --memory-mode bounds --import-header foo=new_foo.hh bar=new_bar.hh
+```
+
+This changes only the includes. Pass one instance per imported module to
+the constructor in order of first appearance. Keep those instances alive
+while the importing module uses them.
+
+### Header filenames
+
+For split output headers and import overrides, only ASCII letters, digits,
+spaces, `.`, `_`, `-` and `%` are supported in filenames. Use single `/`
+separators in override paths.
+
 ## Testing
 
 `cargo run -p wast2c-jit` runs `.wast` files and reports their outcomes.
@@ -24,7 +45,7 @@ To customize the runtime, keep the declarations in `wasm-rt.hh` and link your ow
 `git submodule update --init` will set up the testsuite submodule.
 
 Pass a memory mode and a file or directory with
-`cargo run -p wast2c-jit -- --memory-mode bounds tests/*`.
+`cargo run -p wast2c-jit -- tests/* --memory-mode bounds`.
 
 ## Test suite
 

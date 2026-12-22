@@ -1,15 +1,18 @@
-use crate::module::{NAMESPACE, RUNTIME_NAMESPACE};
-use crate::{MemoryMode, OutputSpec, ccname::CCName, indent::IndentWriter, wasm2c};
+use crate::module::{
+    Module, NAMESPACE, RUNTIME_NAMESPACE, check_header_name, print_header_includes, print_typedefs,
+};
+use crate::{MemoryMode, OutputSpec, ccname::CCName, indent::IndentWriter};
 use anyhow::{Context, Result, bail};
 use indoc::writedoc;
 use itertools::Itertools;
 use std::{collections::HashMap, fmt::Display, io::Write};
+use wasmparser::types::{EntityType, Types, TypesRef};
 use wasmparser::{Validator, WasmFeatures};
 use wast::core::{NanPattern, WastArgCore, WastRetCore};
 use wast::lexer::Lexer;
 use wast::parser::{self, ParseBuffer};
 use wast::token::Id;
-use wast::{Wast, WastArg, WastDirective, WastExecute, WastInvoke, WastRet};
+use wast::{Wast, WastArg, WastDirective, WastExecute, WastInvoke, WastRet, Wat};
 
 // Convert wast script to C. Returns number of directives/commands.
 pub fn wast2c<U: Write>(
@@ -21,14 +24,16 @@ pub fn wast2c<U: Write>(
     let OutputSpec::Split { hh_include, hh, cc } = output else {
         bail!("cannot convert wast script to header-only output");
     };
+    check_header_name(hh_include)?;
 
     let mut lexer = Lexer::new(text);
     lexer.allow_confusing_unicode(allow_confusing_unicode);
     let buffer = ParseBuffer::new_with_lexer(lexer)?;
     let wast = parser::parse::<Wast>(&buffer)?;
     let num_directives = wast.directives.len();
-    let mut module_output = OutputSpec::Unified(hh);
-    let mut module_instances = ModuleInstances::default();
+
+    print_header_includes(hh, memory_mode)?;
+    print_typedefs(hh)?;
 
     // write preamble
     print_includes(cc)?;
@@ -92,6 +97,7 @@ pub fn wast2c<U: Write>(
     writeln!(cc, "g_success_count = 0;")?;
     writeln!(cc, "try {{")?;
     cc.indent();
+    let mut script = Script::new(hh, memory_mode);
 
     // loop through every directive/command in the Wast script.
     // right now we only support "module" and "assert_return" comamnds
@@ -99,23 +105,24 @@ pub fn wast2c<U: Write>(
         let line_no = directive.span().linecol_in(text).0;
         match directive {
             WastDirective::Module(mut module) => {
-                let name = format!("module{index}");
-                let class_name = wasm2c(&name, &module.encode()?, &mut module_output, memory_mode)?;
-                writeln!(cc, "{class_name} instance{index}{{}};")?; // TODO: provide imports
+                let (instance, constructor) = script
+                    .construct(&module.encode()?, index, &mut cc)?
+                    .context("unlinkable module")?;
+                writeln!(cc, "auto {} = {constructor};", instance.name)?;
                 writeln!(cc, "g_success_count++;")?;
-                module_instances.last_module = Some(index);
-                if let Some(id) = module.name() {
-                    module_instances.names.insert(id, index);
-                }
+                script.add(module.name(), instance);
+            }
+            WastDirective::Register { name, module, .. } => {
+                script.register(name, module)?;
+                writeln!(cc, "g_success_count++;")?;
             }
             WastDirective::Invoke(invoke) => {
-                let call = module_instances.call_expr(invoke.module, invoke.name, &invoke.args)?;
+                let call = script.call_expr(invoke.module, invoke.name, &invoke.args)?;
                 writeln!(cc, "{call};")?;
                 writeln!(cc, "g_success_count++;")?;
             }
             WastDirective::AssertReturn { exec, results, .. } => {
-                let call =
-                    module_instances.exec_expr(exec, index, &mut module_output, memory_mode)?;
+                let call = script.exec_expr(exec, index, &mut cc)?;
 
                 writeln!(cc, "{{")?;
                 cc.indent();
@@ -157,19 +164,21 @@ pub fn wast2c<U: Write>(
                 writeln!(cc, "}}")?;
             }
             WastDirective::AssertTrap { exec, .. } => {
-                let call =
-                    module_instances.exec_expr(exec, index, &mut module_output, memory_mode)?;
+                let call = script.exec_expr(exec, index, &mut cc)?;
 
                 // passes if the call traps
-                writedoc!(
-                    cc,
-                    "try {{
-                       {call};
-                       std::println(stderr, \"error, expected a trap on {line_no}\");
-                     }} catch (const {NAMESPACE}::{RUNTIME_NAMESPACE}::trap_error&) {{
-                       g_success_count++;
-                     }}\n"
-                )?;
+                print_trap_check(&mut cc, &call, "a trap", line_no)?;
+            }
+            WastDirective::AssertUnlinkable { mut module, .. } => {
+                match script.construct(&module.encode()?, index, &mut cc)? {
+                    // detect missing or incompatible imports
+                    None => writeln!(cc, "g_success_count++;")?,
+                    // check size and segments at runtime
+                    Some((_, constructor)) => {
+                        let call = format!("static_cast<void>({constructor})");
+                        print_trap_check(&mut cc, &call, "an unlinkable module", line_no)?;
+                    }
+                }
             }
 
             // (yoinked from wasm-tools src/bin/wasm-tools/wast.rs)
@@ -256,39 +265,161 @@ fn parses(bytes: &[u8]) -> bool {
     wasm_tools::parse_binary_wasm(parser, bytes, false).is_ok()
 }
 
-#[derive(Default)]
-struct ModuleInstances<'a> {
-    last_module: Option<usize>,
-    names: HashMap<Id<'a>, usize>,
+fn print_trap_check(
+    cc: &mut IndentWriter<impl Write>,
+    call: &str,
+    expected: &str,
+    line_no: usize,
+) -> Result<()> {
+    writedoc!(
+        cc,
+        "try {{
+           {call};
+           std::println(stderr, \"error, expected {expected} on {line_no}\");
+         }} catch (const {NAMESPACE}::{RUNTIME_NAMESPACE}::trap_error&) {{
+           g_success_count++;
+         }}\n"
+    )?;
+    Ok(())
 }
 
-impl ModuleInstances<'_> {
+struct Instance {
+    name: String,
+    class: String,
+    exports: HashMap<String, EntityType>,
+}
+
+struct Script<'a, W: Write> {
+    output: OutputSpec<W>,
+    memory_mode: MemoryMode,
+    validator: Validator,
+    last_module: Option<usize>,
+    names: HashMap<Id<'a>, usize>,
+    instances: Vec<Instance>,
+    registered: HashMap<&'a str, usize>,
+}
+
+impl<'a, W: Write> Script<'a, W> {
+    fn new(hh: W, memory_mode: MemoryMode) -> Self {
+        Self {
+            output: OutputSpec::Unified(hh),
+            memory_mode,
+            validator: Validator::new(),
+            last_module: None,
+            names: HashMap::new(),
+            instances: Vec::new(),
+            registered: HashMap::new(),
+        }
+    }
+
+    fn register_spectest(&mut self, cc: &mut impl Write) -> Result<()> {
+        let buffer = ParseBuffer::new(include_str!("spectest.wat"))?;
+        let wasm = parser::parse::<Wat>(&buffer)?.encode()?;
+        let (module, types) = Module::parse(&wasm, self.memory_mode, &mut self.validator)?;
+        let class = module.print("spectest", &mut self.output)?;
+        writeln!(cc, "{class} spectest;")?;
+
+        self.registered.insert("spectest", self.instances.len());
+        self.instances.push(Instance {
+            name: "spectest".to_string(),
+            class,
+            exports: exports(&types),
+        });
+        Ok(())
+    }
+
+    fn add(&mut self, name: Option<Id<'a>>, instance: Instance) {
+        let index = self.instances.len();
+        self.last_module = Some(index);
+        if let Some(id) = name {
+            self.names.insert(id, index);
+        }
+        self.instances.push(instance);
+    }
+
+    fn register(&mut self, name: &'a str, module: Option<Id<'_>>) -> Result<()> {
+        let index = self.index(module)?;
+        self.registered.insert(name, index);
+        Ok(())
+    }
+
+    fn construct(
+        &mut self,
+        wasm: &[u8],
+        index: usize,
+        cc: &mut impl Write,
+    ) -> Result<Option<(Instance, String)>> {
+        let (mut module, types) = Module::parse(wasm, self.memory_mode, &mut self.validator)?;
+        if module.import_modules.iter().any(|m| m.name == "spectest")
+            && !self.registered.contains_key("spectest")
+        {
+            self.register_spectest(cc)?;
+        }
+        if !self.links(types.as_ref()) {
+            return Ok(None);
+        }
+
+        let mut args = Vec::new();
+        // use class and instance registered under import name since modules can be registered under different names
+        for import in &mut module.import_modules {
+            let instance = &self.instances[self.registered[import.name]];
+            import.class.clone_from(&instance.class);
+            args.push(instance.name.as_str());
+        }
+        let class = module.print(&index.to_string(), &mut self.output)?;
+        let constructor = format!("{class}{{{}}}", args.join(", "));
+        let instance = Instance {
+            name: format!("instance{index}"),
+            class,
+            exports: exports(&types),
+        };
+        Ok(Some((instance, constructor)))
+    }
+
+    fn links(&self, types: TypesRef<'_>) -> bool {
+        types
+            .core_imports()
+            .into_iter()
+            .flatten()
+            .all(|(module, field, import)| {
+                self.registered
+                    .get(module)
+                    .and_then(|&i| self.instances[i].exports.get(field))
+                    .is_some_and(|&export| matches(import, export))
+            })
+    }
+
+    fn index(&self, module: Option<Id<'_>>) -> Result<usize> {
+        match module {
+            Some(id) => self
+                .names
+                .get(&id)
+                .copied()
+                .with_context(|| format!("unknown module ${}", id.name())),
+            None => self.last_module.context("no previous module"),
+        }
+    }
+
     fn call_expr(
         &self,
         module: Option<Id<'_>>,
         name: &str,
         args: &[WastArg<'_>],
     ) -> Result<String> {
-        let index = match module {
-            Some(id) => *self
-                .names
-                .get(&id)
-                .with_context(|| format!("unknown module ${}", id.name()))?,
-            None => self.last_module.context("no previous module")?,
-        };
+        let index = self.index(module)?;
         Ok(format!(
-            "instance{index}.{}({})",
+            "{}.{}({})",
+            self.instances[index].name,
             CCName::Export(name),
             args.iter().map(arg_value).format(", ")
         ))
     }
 
     fn exec_expr(
-        &self,
+        &mut self,
         exec: WastExecute<'_>,
         index: usize,
-        output: &mut OutputSpec<impl Write>,
-        memory_mode: MemoryMode,
+        cc: &mut impl Write,
     ) -> Result<String> {
         match exec {
             WastExecute::Invoke(WastInvoke {
@@ -296,12 +427,40 @@ impl ModuleInstances<'_> {
             }) => self.call_expr(module, name, &args),
             WastExecute::Get { module, global, .. } => self.call_expr(module, global, &[]),
             WastExecute::Wat(mut module) => {
-                let name = format!("module{index}");
-                let class_name = wasm2c(&name, &module.encode()?, output, memory_mode)?;
-                Ok(format!("static_cast<void>({class_name}{{}})"))
+                let (_, constructor) = self
+                    .construct(&module.encode()?, index, cc)?
+                    .context("unlinkable module")?;
+                Ok(format!("static_cast<void>({constructor})"))
             }
         }
     }
+}
+
+fn exports(types: &Types) -> HashMap<String, EntityType> {
+    types
+        .as_ref()
+        .core_exports()
+        .into_iter()
+        .flatten()
+        .map(|(name, ty)| (name.to_string(), ty))
+        .collect()
+}
+
+fn matches(import: EntityType, export: EntityType) -> bool {
+    match (import, export) {
+        (EntityType::Table(import), EntityType::Table(export)) => {
+            import.element_type == export.element_type
+                && maximum_fits(import.maximum, export.maximum)
+        }
+        (EntityType::Memory(import), EntityType::Memory(export)) => {
+            maximum_fits(import.maximum, export.maximum)
+        }
+        _ => import == export,
+    }
+}
+
+fn maximum_fits(import: Option<u64>, export: Option<u64>) -> bool {
+    import.is_none_or(|import| export.is_some_and(|export| export <= import))
 }
 
 fn arg_value(arg: &WastArg<'_>) -> impl Display {

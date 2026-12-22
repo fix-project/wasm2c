@@ -40,18 +40,18 @@ float_memory.wast: 90/90 tests passed.
 float_misc.wast: 441/441 tests passed.
 forward.wast: 5/5 tests passed.
 func.wast: 123/123 tests passed.
-func_ptrs.wast error: unimplemented call to imported function.
+func_ptrs.wast: 36/36 tests passed.
 globals.wast: 76/78 tests passed.
 i32.wast: 444/444 tests passed.
 i64.wast: 390/390 tests passed.
 if.wast: 151/151 tests passed.
-imports.wast error: unsupported: export of func import.
+imports.wast: 149/149 tests passed.
 inline-module.wast: 1/1 tests passed.
 int_exprs.wast: 108/108 tests passed.
 int_literals.wast: 51/51 tests passed.
 labels.wast: 29/29 tests passed.
 left-to-right.wast: 96/96 tests passed.
-linking.wast error: unsupported: export of func import.
+linking.wast: 118/118 tests passed.
 load.wast: 97/97 tests passed.
 local_get.wast: 36/36 tests passed.
 local_set.wast: 53/53 tests passed.
@@ -62,13 +62,13 @@ memory_grow.wast: 94/94 tests passed.
 memory_redundancy.wast: 8/8 tests passed.
 memory_size.wast: 42/42 tests passed.
 memory_trap.wast: 173/173 tests passed.
-names.wast error: unimplemented call to imported function.
+names.wast: 486/486 tests passed.
 nop.wast: 88/88 tests passed.
 return.wast: 84/84 tests passed.
 select.wast: 111/111 tests passed.
 skip-stack-guard-page.wast: 1/11 tests passed.
 stack.wast: 5/5 tests passed.
-start.wast error: unimplemented call to imported function.
+start.wast: 20/20 tests passed.
 store.wast: 68/68 tests passed.
 switch.wast: 28/28 tests passed.
 token.wast: 2/2 tests passed.

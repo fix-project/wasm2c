@@ -320,10 +320,6 @@ impl<'w, W: Write> ExpressionPrinter<'w, W> {
     }
 
     fn visit_call(&mut self, function_index: u32, params: Params) -> Result<()> {
-        // TODO: support calls to imported functions
-        if function_index < self.module.num_func_imports {
-            bail!("unimplemented call to imported function");
-        }
         let name = CCName::Func(function_index, self.module.func_names.get(function_index));
         let args = params.iter().format(", ");
         match self.pending.as_slice() {

@@ -7,6 +7,7 @@ pub(crate) type WasmName<'a> = &'a str;
 pub(crate) enum CCName<'a> {
     Class(WasmName<'a>),
     Export(WasmName<'a>),
+    Import(WasmName<'a>),
     Func(u32, Option<WasmName<'a>>),
     Global(u32, Option<WasmName<'a>>),
     Memory(u32, Option<WasmName<'a>>),
@@ -22,6 +23,7 @@ impl Display for CCName<'_> {
         match self {
             CCName::Class(name) => write!(f, "module_{}", mangle(name)),
             CCName::Export(name) => write!(f, "export_{}", mangle(name)),
+            CCName::Import(name) => write!(f, "imported_{}", mangle(name)),
 
             CCName::Func(i, Some(name)) => write!(f, "func{i}_{}", mangle(name)),
             CCName::Func(i, None) => write!(f, "func{i}"),

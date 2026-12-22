@@ -16,11 +16,16 @@ table::table( uint32_t size ) : elements_( size ) {}
 
 table::~table() = default;
 
-void table::init( uint32_t offset, void* instance, std::span<const function> functions )
+void table::check_init( uint32_t offset, size_t size ) const
 {
-  if ( offset > elements_.size() || functions.size() > elements_.size() - offset ) [[unlikely]] {
+  if ( offset > elements_.size() || size > elements_.size() - offset ) [[unlikely]] {
     trap( "elements segment does not fit" );
   }
+}
+
+void table::init( uint32_t offset, void* instance, std::span<const function> functions )
+{
+  check_init( offset, functions.size() );
   for ( const auto& func : functions ) {
     elements_[offset++] = { func, instance };
   }
@@ -58,11 +63,18 @@ uint32_t bounds_checked_memory::grow( uint32_t delta )
   return old_pages;
 }
 
+void memory::check_init( uint32_t offset, size_t size ) const
+{
+  if ( uint64_t { offset } + size > size_ ) [[unlikely]] {
+    trap( "data segment does not fit" );
+  }
+}
+
 void memory::init( uint32_t offset, std::span<const uint8_t> data )
 {
-  uint64_t start = checked( offset, 0, data.size() );
+  check_init( offset, data.size() );
   if ( !data.empty() ) {
-    std::memcpy( data_ + start, data.data(), data.size() );
+    std::memcpy( data_ + offset, data.data(), data.size() );
   }
 }
 
