@@ -116,7 +116,8 @@ NotNull<clang::CompilerInvocation> make_compiler_invocation( const char* input_p
     "-Wno-unused-but-set-parameter",
     "-Wno-unused-label",
     "-Wno-unused-private-field",
-    "-fsyntax-only", // FrontendAction decides what actually happens later
+    "-Wno-infinite-recursion", // allow deliberately recursive call.wast to run
+    "-fsyntax-only",           // FrontendAction decides what actually happens later
     "-x",
     language,
     input_path,

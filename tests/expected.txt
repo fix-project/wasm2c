@@ -17,7 +17,7 @@ br.wast: 84/84 tests passed.
 br_if.wast: 118/118 tests passed.
 br_table.wast: 168/168 tests passed.
 break-drop.wast: 4/4 tests passed.
-call.wast error: failed to run C++ source code.
+call.wast: 81/83 tests passed.
 call_indirect.wast: 150/152 tests passed.
 comments.wast: 4/4 tests passed.
 const.wast: 766/766 tests passed.
@@ -66,7 +66,7 @@ names.wast error: unimplemented call to imported function.
 nop.wast: 88/88 tests passed.
 return.wast: 84/84 tests passed.
 select.wast: 111/111 tests passed.
-skip-stack-guard-page.wast error: failed to run C++ source code.
+skip-stack-guard-page.wast: 1/11 tests passed.
 stack.wast: 5/5 tests passed.
 start.wast error: unimplemented call to imported function.
 store.wast: 68/68 tests passed.
