@@ -17,8 +17,8 @@ br.wast: 84/84 tests passed.
 br_if.wast: 118/118 tests passed.
 br_table.wast: 168/168 tests passed.
 break-drop.wast: 4/4 tests passed.
-call.wast: 81/83 tests passed.
-call_indirect.wast: 150/152 tests passed.
+call.wast: 83/83 tests passed.
+call_indirect.wast: 152/152 tests passed.
 comments.wast: 4/4 tests passed.
 const.wast: 766/766 tests passed.
 conversions.wast: 435/435 tests passed.
@@ -33,7 +33,7 @@ f32_cmp.wast: 2407/2407 tests passed.
 f64.wast: 2512/2512 tests passed.
 f64_bitwise.wast: 364/364 tests passed.
 f64_cmp.wast: 2407/2407 tests passed.
-fac.wast: 6/7 tests passed.
+fac.wast: 7/7 tests passed.
 float_exprs.wast: 900/900 tests passed.
 float_literals.wast: 161/161 tests passed.
 float_memory.wast: 90/90 tests passed.
@@ -66,7 +66,7 @@ names.wast: 486/486 tests passed.
 nop.wast: 88/88 tests passed.
 return.wast: 84/84 tests passed.
 select.wast: 111/111 tests passed.
-skip-stack-guard-page.wast: 1/11 tests passed.
+skip-stack-guard-page.wast: 11/11 tests passed.
 stack.wast: 5/5 tests passed.
 start.wast: 20/20 tests passed.
 store.wast: 68/68 tests passed.

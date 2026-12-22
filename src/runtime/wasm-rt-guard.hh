@@ -8,11 +8,13 @@
 
 namespace w2c::runtime {
 
-// exceptions thrown through signal handler are invisible to compiler so export functions are called
-// through volatile member function pointer to stop optimizer from removing catch blocks in caller
+// exceptions thrown from signal handler on memory faults are invisible to compiler
+// volatile call prevents optimizing out caller catch blocks and guarantees ~stack_frame() runs
 template<typename M, typename R, typename... Params>
 R wrap_export( M* instance, R ( M::*function )( Params... ), Params... args )
 {
+  // restores remaining_stack if inner destructors were omitted
+  stack_frame checkpoint;
   // local variable volatile pointer to member function to hide export from compiler
   R ( M::* volatile hidden )( Params... ) = function;
   return ( instance->*hidden )( args... );

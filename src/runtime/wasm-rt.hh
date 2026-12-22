@@ -24,6 +24,40 @@ struct trap_error : std::runtime_error
 
 [[noreturn]] void trap( const char* reason );
 
+struct stack_exhaustion : std::runtime_error
+{
+  using std::runtime_error::runtime_error;
+  ~stack_exhaustion() override;
+};
+
+class stack_frame
+{
+public:
+  stack_frame() = default;
+
+  explicit stack_frame( uint32_t locals )
+  {
+    const uint32_t cost = frame_cost + locals;
+    if ( cost > previous_ ) [[unlikely]] {
+      exhaust_stack();
+    }
+    remaining_stack_ = previous_ - cost;
+  }
+
+  ~stack_frame() { remaining_stack_ = previous_; }
+
+  stack_frame( const stack_frame& ) = delete;
+  stack_frame& operator=( const stack_frame& ) = delete;
+
+private:
+  static constexpr uint32_t frame_cost = 64;
+  static uint32_t& budget();
+  [[noreturn]] static void exhaust_stack();
+
+  uint32_t& remaining_stack_ = budget();
+  const uint32_t previous_ = remaining_stack_;
+};
+
 template<std::unsigned_integral U>
 U div_u( U x, U y )
 {

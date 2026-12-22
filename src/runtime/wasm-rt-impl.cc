@@ -12,6 +12,17 @@ trap_error::~trap_error() = default;
 void trap( const char* reason )
 { throw trap_error( reason ); }
 
+stack_exhaustion::~stack_exhaustion() = default;
+
+uint32_t& stack_frame::budget()
+{
+  static thread_local uint32_t remaining_stack = 1024 * frame_cost;
+  return remaining_stack;
+}
+
+void stack_frame::exhaust_stack()
+{ throw stack_exhaustion( "call stack exhausted" ); }
+
 table::table( uint32_t size ) : elements_( size ) {}
 
 table::~table() = default;
