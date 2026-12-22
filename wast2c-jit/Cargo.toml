@@ -6,14 +6,14 @@ publish = false
 default-run = "wast2c-jit"
 
 [dependencies]
-anyhow = "1.0.104"
-clap = { version = "4.6.7", features = ["derive"] }
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
 clio = { version = "0.3.5", features = ["clap-parse"] }
 rayon = "1.12.0"
-walkdir = "2.5.0"
+walkdir = "3.1.1"
 wasm2c = { path = ".." }
 
 [build-dependencies]
-cc = "1.9.0"
-itertools = "0.15.0"
-serde_json = "1.0.154"
+cc = "1.15.0"
+itertools = "0.16.0"
+serde_json = "1.0.157"

@@ -51,7 +51,7 @@ public:
 
 private:
   static constexpr uint32_t frame_cost = 64;
-  static uint32_t& budget();
+  [[gnu::const]] static uint32_t& budget() noexcept;
   [[noreturn]] static void exhaust_stack();
 
   uint32_t& remaining_stack_ = budget();
@@ -158,7 +158,7 @@ template<std::floating_point F>
 F trunc( F x )
 { return quiet( std::trunc( x ) ); }
 
-template<typename F>
+template<std::floating_point F>
 F min( F a, F b )
 {
   if ( std::isnan( a ) || std::isnan( b ) ) [[unlikely]] {
@@ -167,7 +167,7 @@ F min( F a, F b )
   return ( a < b || ( a == b && std::signbit( a ) ) ) ? a : b;
 }
 
-template<typename F>
+template<std::floating_point F>
 F max( F a, F b )
 {
   if ( std::isnan( a ) || std::isnan( b ) ) [[unlikely]] {

@@ -1,4 +1,4 @@
-use std::fmt::{Display, Formatter, Result};
+use std::fmt::{Display, Formatter, Result, Write};
 
 // name from wasm file (any UTF-8)
 pub(crate) type WasmName<'a> = &'a str;
@@ -74,7 +74,7 @@ fn mangle(name: WasmName) -> String {
     }
 
     let bytes = name.as_bytes();
-    let mut out = String::new();
+    let mut out = String::with_capacity(bytes.len());
     let mut state = HexState::None;
     let mut last_was_underscore = false;
 
@@ -103,7 +103,7 @@ fn mangle(name: WasmName) -> String {
         // ESCAPE
         if is_hex || is_bad_underscore || !is_valid_ch {
             // escaped version of the character
-            out.push_str(&format!("0x{ch:02X}"));
+            write!(out, "0x{ch:02X}").unwrap();
             state = HexState::None;
             last_was_underscore = false;
         }

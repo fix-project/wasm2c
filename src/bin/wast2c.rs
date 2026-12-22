@@ -1,7 +1,10 @@
 use anyhow::{Result, anyhow};
 use clap::Parser;
 use clio::{Input, Output};
-use std::{ffi::OsStr, io::Read};
+use std::{
+    ffi::OsStr,
+    io::{BufWriter, Read},
+};
 use wasm2c::{MemoryMode, OutputSpec, wast2c};
 
 #[derive(Parser)]
@@ -34,8 +37,8 @@ fn main() -> Result<()> {
             .and_then(OsStr::to_str)
             .ok_or(anyhow!("invalid filename: {}", args.dest_header.path()))?
             .to_string(),
-        hh: args.dest_header,
-        cc: args.dest_body,
+        hh: BufWriter::new(args.dest_header),
+        cc: BufWriter::new(args.dest_body),
     };
 
     let mut script = String::new();
@@ -47,5 +50,6 @@ fn main() -> Result<()> {
         args.allow_confusing_unicode,
         args.memory_mode,
     )?;
+    output.flush()?;
     Ok(())
 }
