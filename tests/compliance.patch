@@ -1,0 +1,81 @@
+diff --git a/data.wast b/data.wast
+--- a/data.wast
++++ b/data.wast
+@@ -14,6 +14,6 @@
+   (data 0 (offset (i32.const 0)) "" "a" "bc" "")
+-  (data $m (i32.const 0))
+-  (data $m (i32.const 1) "a" "" "bcd")
+-  (data $m (offset (i32.const 0)))
+-  (data $m (offset (i32.const 0)) "" "a" "bc" "")
++  (data (memory $m) (i32.const 0))
++  (data (memory $m) (i32.const 1) "a" "" "bcd")
++  (data (memory $m) (offset (i32.const 0)))
++  (data (memory $m) (offset (i32.const 0)) "" "a" "bc" "")
+ )
+diff --git a/elem.wast b/elem.wast
+--- a/elem.wast
++++ b/elem.wast
+@@ -14,6 +14,6 @@
+   (elem 0 (offset (i32.const 0)) $f $f)
+-  (elem $t (i32.const 0))
+-  (elem $t (i32.const 0) $f $f)
+-  (elem $t (offset (i32.const 0)))
+-  (elem $t (offset (i32.const 0)) $f $f)
++  (elem (table $t) (i32.const 0) func)
++  (elem (table $t) (i32.const 0) func $f $f)
++  (elem (table $t) (offset (i32.const 0)) func)
++  (elem (table $t) (offset (i32.const 0)) func $f $f)
+ )
+diff --git a/globals.wast b/globals.wast
+--- a/globals.wast
++++ b/globals.wast
+@@ -312,3 +312,3 @@
+       "\7f"                          ;; i32
+-      "\02"                          ;; invalid mutability
++      "\04"                          ;; invalid mutability
+   )
+@@ -339,3 +339,3 @@
+       "\7f"               ;; i32
+-      "\02"               ;; invalid mutability
++      "\04"               ;; invalid mutability
+       "\41\00"            ;; i32.const 0
+diff --git a/unreached-invalid.wast b/unreached-invalid.wast
+--- a/unreached-invalid.wast
++++ b/unreached-invalid.wast
+@@ -536,18 +536,4 @@
+   "type mismatch"
+ )
+-(assert_invalid
+-  (module (func $type-br_table-label-num-vs-label-num-after-unreachable
+-    (block (result f64)
+-      (block (result f32)
+-        (unreachable)
+-        (br_table 0 1 1 (i32.const 1))
+-      )
+-      (drop)
+-      (f64.const 0)
+-    )
+-    (drop)
+-  ))
+-  "type mismatch"
+-)
+
+ (assert_invalid
+diff --git a/unreached-valid.wast b/unreached-valid.wast
+new file mode 100644
+--- /dev/null
++++ b/unreached-valid.wast
+@@ -0,0 +1,13 @@
++(module
++  (func (export "meet-bottom")
++    (block (result f64)
++      (block (result f32)
++        (unreachable)
++        (br_table 0 1 1 (i32.const 1))
++      )
++      (drop)
++      (f64.const 0)
++    )
++    (drop)
++  )
++)

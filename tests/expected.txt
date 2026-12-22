@@ -23,8 +23,8 @@ comments.wast: 4/4 tests passed.
 const.wast: 766/766 tests passed.
 conversions.wast: 435/435 tests passed.
 custom.wast: 10/10 tests passed.
-data.wast error: duplicate data identifier at byte offset 385.
-elem.wast error: duplicate elem identifier at byte offset 375.
+data.wast: 45/45 tests passed.
+elem.wast: 55/55 tests passed.
 endianness.wast: 69/69 tests passed.
 exports.wast: 82/82 tests passed.
 f32.wast: 2512/2512 tests passed.
@@ -41,7 +41,7 @@ float_misc.wast: 441/441 tests passed.
 forward.wast: 5/5 tests passed.
 func.wast: 123/123 tests passed.
 func_ptrs.wast: 36/36 tests passed.
-globals.wast: 76/78 tests passed.
+globals.wast: 78/78 tests passed.
 i32.wast: 444/444 tests passed.
 i64.wast: 390/390 tests passed.
 if.wast: 151/151 tests passed.
@@ -76,7 +76,8 @@ traps.wast: 36/36 tests passed.
 type.wast: 5/5 tests passed.
 typecheck.wast: 164/164 tests passed.
 unreachable.wast: 64/64 tests passed.
-unreached-invalid.wast: 110/111 tests passed.
+unreached-invalid.wast: 110/110 tests passed.
+unreached-valid.wast: 1/1 tests passed.
 unwind.wast: 50/50 tests passed.
 utf8-custom-section-id.wast: 176/176 tests passed.
 utf8-import-field.wast: 176/176 tests passed.

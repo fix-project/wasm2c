@@ -85,6 +85,8 @@ jobs:
         run: cargo build --locked --all
       - name: Test wasm2c
         run: cargo test --locked --all -- --no-capture
+      - name: Patch Wasm 1.0 spec tests
+        run: git -C tests/spec apply ../compliance.patch
       - name: Run wast tests
         shell: bash
         run: |

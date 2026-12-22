@@ -59,6 +59,16 @@ The WebAssembly 1.0 tests come from the WebAssembly/testsuite repository
 pinned to the first commit after the release of WebAssembly 1.0 from
 December 5th, 2019.
 
+A few of those tests disagree with the newer text format and validation
+rules that the parser follows, so CI applies
+[a temporary patch](tests/compliance.patch) to get 100% test passing.
+It uses explicit memory and table targets, [updates two malformed global
+flags](https://github.com/WebAssembly/testsuite/commit/821a208905634e4619a124b9107db8d2f09ac4d2)
+and follows [the later validation rule for an unreachable `br_table`](https://github.com/WebAssembly/testsuite/blob/6aacfd8929504d8e02a5144a14d184196ede6790/unreached-valid.wast#L47-L62).
+To match `tests/expected.txt` locally, apply it once with
+`git -C tests/spec apply ../compliance.patch`, and undo it with
+`git -C tests/spec checkout . && git -C tests/spec clean -f`.
+
 ## Compiler Flags
 
 Compile with `-fno-finite-loops` (Clang/GCC). Unlike WebAssembly, C++23 considers infinite loops without side effects undefined behavior, and optimizer may change program behavior by assuming the loops terminate.
