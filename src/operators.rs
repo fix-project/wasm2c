@@ -18,7 +18,7 @@ struct Operand(usize);
 
 impl Display for Operand {
     fn fmt(&self, out: &mut Formatter<'_>) -> Result<(), std::fmt::Error> {
-        write!(out, "s{}", self.0)
+        write!(out, "{}", CCName::Stack(self.0))
     }
 }
 

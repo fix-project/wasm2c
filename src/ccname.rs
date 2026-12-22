@@ -12,9 +12,9 @@ pub(crate) enum CCName<'a> {
     Memory(u32, Option<WasmName<'a>>),
     Table(u32, Option<WasmName<'a>>),
     Local(u32, Option<WasmName<'a>>),
-    // Stack(u32),
-    // Data(u32),
-    // Elem(u32),
+    Stack(usize),
+    Data(usize),
+    Elem(usize),
 }
 
 impl Display for CCName<'_> {
@@ -37,9 +37,9 @@ impl Display for CCName<'_> {
 
             CCName::Local(i, Some(name)) => write!(f, "local{i}_{}", mangle(name)),
             CCName::Local(i, None) => write!(f, "local{i}"),
-            // CCName::Stack(i) => write!(f, "s{i}"),
-            // CCName::Data(i) => write!(f, "data{i}"),
-            // CCName::Elem(i) => write!(f, "elem{i}"),
+            CCName::Stack(i) => write!(f, "s{i}"),
+            CCName::Data(i) => write!(f, "data{i}"),
+            CCName::Elem(i) => write!(f, "elem{i}"),
         }
     }
 }

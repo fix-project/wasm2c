@@ -518,7 +518,8 @@ impl<'a> Module<'a> {
 
             writeln!(
                 output,
-                "static const {RUNTIME_NAMESPACE}::function elem{i}[] = {{"
+                "static const {RUNTIME_NAMESPACE}::function {}[] = {{",
+                CCName::Elem(i)
             )?;
             output.indent();
             for index in indices.clone() {
@@ -539,7 +540,7 @@ impl<'a> Module<'a> {
             }
             output.dedent();
             writeln!(output, "}};")?;
-            writeln!(output, "{table}.init({offset}, this, elem{i});")?;
+            writeln!(output, "{table}.init({offset}, this, {});", CCName::Elem(i))?;
         }
         Ok(())
     }
@@ -569,7 +570,11 @@ impl<'a> Module<'a> {
                 writeln!(output, "{memory}.init({offset}, {{}});")?;
                 continue;
             }
-            writeln!(output, "static constexpr uint8_t data{i}[] = {{")?;
+            writeln!(
+                output,
+                "static constexpr uint8_t {}[] = {{",
+                CCName::Data(i)
+            )?;
             output.indent();
             for line in segment.data.chunks(16) {
                 writeln!(
@@ -581,7 +586,7 @@ impl<'a> Module<'a> {
             }
             output.dedent();
             writeln!(output, "}};")?;
-            writeln!(output, "{memory}.init({offset}, data{i});")?;
+            writeln!(output, "{memory}.init({offset}, {});", CCName::Data(i))?;
         }
         if let Some(start_function) = self.start_function {
             if start_function < self.num_func_imports {
