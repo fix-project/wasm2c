@@ -167,7 +167,17 @@ pub fn wast2c<U: Write>(
                 let call = script.exec_expr(exec, index, &mut cc)?;
 
                 // passes if the call traps
-                print_trap_check(&mut cc, &call, "a trap", line_no)?;
+                print_exception_check(&mut cc, &call, "trap_error", "a trap", line_no)?;
+            }
+            WastDirective::AssertExhaustion { call, .. } => {
+                let call = script.call_expr(call.module, call.name, &call.args)?;
+                print_exception_check(
+                    &mut cc,
+                    &call,
+                    "stack_exhaustion",
+                    "stack exhaustion",
+                    line_no,
+                )?;
             }
             WastDirective::AssertUnlinkable { mut module, .. } => {
                 match script.construct(&module.encode()?, index, &mut cc)? {
@@ -176,7 +186,13 @@ pub fn wast2c<U: Write>(
                     // check size and segments at runtime
                     Some((_, constructor)) => {
                         let call = format!("static_cast<void>({constructor})");
-                        print_trap_check(&mut cc, &call, "an unlinkable module", line_no)?;
+                        print_exception_check(
+                            &mut cc,
+                            &call,
+                            "trap_error",
+                            "an unlinkable module",
+                            line_no,
+                        )?;
                     }
                 }
             }
@@ -265,9 +281,10 @@ fn parses(bytes: &[u8]) -> bool {
     wasm_tools::parse_binary_wasm(parser, bytes, false).is_ok()
 }
 
-fn print_trap_check(
+fn print_exception_check(
     cc: &mut IndentWriter<impl Write>,
     call: &str,
+    exception: &str,
     expected: &str,
     line_no: usize,
 ) -> Result<()> {
@@ -276,7 +293,7 @@ fn print_trap_check(
         "try {{
            {call};
            std::println(stderr, \"error, expected {expected} on {line_no}\");
-         }} catch (const {NAMESPACE}::{RUNTIME_NAMESPACE}::trap_error&) {{
+         }} catch (const {NAMESPACE}::{RUNTIME_NAMESPACE}::{exception}&) {{
            g_success_count++;
          }}\n"
     )?;

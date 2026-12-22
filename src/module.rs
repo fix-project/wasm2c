@@ -648,6 +648,12 @@ impl<'a> Module<'a> {
         let num_params = f.len_locals();
         f.read_locals(&mut reader)?;
 
+        writeln!(
+            output,
+            "{RUNTIME_NAMESPACE}::stack_frame frame({});",
+            f.len_locals()
+        )?;
+
         // {} initializations to 0 (i32, i64) and 0.0 (f32, f64) (wasm defaults)
         // TODO: maybe relying on c++ defaults is a bit hacky, and a separate map
         // should hardcode wasm defaults

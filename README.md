@@ -17,6 +17,12 @@ Compile the generated C++ with `-Isrc/runtime` and link `wasm-rt-impl.cc`. Guard
 
 To customize the runtime, keep the declarations in `wasm-rt.hh` and link your own implementation of the functions in `wasm-rt-impl.cc`. The header defines the templates that depend on the generated module's types, including loads, stores, and indirect calls.
 
+## Recursion
+
+The default runtime gives each thread a budget of 1024 × 64 units across
+all module instances. Each active Wasm call uses 64 units, plus one for
+every parameter and local. Exceeding the budget throws `w2c::runtime::stack_exhaustion`. Budget values can be modified in `wasm-rt-impl.cc`.
+
 ## Imports
 
 Imports need no extra flags. By default, an import from `"foo"` generates
